@@ -23,6 +23,24 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 7. **Consolidate into tested core modules** — Fold all fixes from 20 one-off scripts into `audio_io.py`, `build_proposed_enrichment.py`, `apply_enrichment.py`, and spec-driven `boxset_tool.py`.
 8. **Day-2 quarantine ingest** — Rip/download into an unwatched staging directory (`abcde` + `ingest_incoming.py`), closing the pre-import Roon gap via `--with-roon` (existing streaming twins) and a scoped `backfill-roon` second pass after import.
 
+```mermaid
+flowchart LR
+    subgraph RO ["Read-Only Zone (audio files untouched)"]
+        direction LR
+        CAT["catalog_music.py"] --> REC["Online APIs + AcoustID + Roon"]
+        REC --> GEM["adjudicate_gemini_decision.py"]
+        GEM --> STG["proposed_enrichment.db"]
+        STG --> UI["review_ui.py"]
+    end
+    UI -->|"approved rows only"| WR
+    subgraph WR ["Verified Write Zone"]
+        direction LR
+        DRY["--dry-run preflight"] --> BAK["Backups + Ledger"]
+        BAK --> APP["apply_enrichment.py"]
+        APP --> VER["Bit-exact audio check"]
+    end
+```
+
 ---
 
 ## Rules & Safety Model
@@ -32,6 +50,19 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 - **Roles & Multi-Value:** Performers go in `ARTIST` / `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; role-tagged credits (`Name (producer)`, `engineer: Name`) split into `PRODUCER`, `ENGINEER`, and `ARRANGER`. Vorbis (FLAC) and ID3v2.4 (DSF) use native multi-value fields while protecting ensembles listed in `audio_io.NEVER_SPLIT` (disable with `--no-split-multivalue`).
 - **Classical Hierarchy:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`).
 - **Hygiene:** NFC Unicode normalization, ISO date cleanup (including swapped `YYYY-DD-MM`), barcode/catalog-number validation, genre normalization, and canonical entity/label names.
+
+```mermaid
+flowchart TD
+    EX["Example: Debussy Preludes / Book I / 8. La fille aux cheveux de lin"]
+    EX --> W["WORK: Preludes, L. 117"]
+    W --> R["Roon"]
+    W --> A["Apple Music / Picard"]
+    R --> R1["SECTION: Book I"]
+    R --> R2["PART: 8. La fille aux cheveux de lin"]
+    A --> A1["MOVEMENTNAME: Book I - La fille aux cheveux de lin"]
+    A --> A2["MOVEMENTNUMBER: 8 / MOVEMENTTOTAL: 12"]
+    A --> A3["GROUPING: Preludes, L. 117 - Book I"]
+```
 
 ### Write Guards & Verification
 - Everything up through `review_ui.py` is read-only toward audio files. `apply_enrichment.py` writes **only** rows marked `review_decision = 'approved'` (preferring `reviewer_override` when set).
@@ -89,6 +120,19 @@ All keys are optional. When `acoustid_fingerprints`, `gemini_adjudications`, or 
 ### 1. Daily & Batch Ingest — CD Rips & Downloads (`ingest_incoming.py`)
 
 Stage one album—or an entire batch of CD rips and digital downloads (mixing FLAC, DSF, ALAC, AAC, `<Artist>/<Album>/`, `<Album>/`, and `<Boxset>/CD01/` layouts)—outside the watched music directory so reconciliation, review, and tagging finish before Roon sees the files.
+
+```mermaid
+flowchart LR
+    CD["CD Rip (abcde)"] --> INC["staging folder (unwatched)"]
+    DL["Digital Download"] --> INC
+    INC --> STG["stage + review + apply"]
+    STG --> GATE{"Album approved?"}
+    GATE -->|"No (held back)"| INC
+    GATE -->|"Yes (--approved-only)"| PRO["promote (flac -t + atomic mv)"]
+    PRO --> LIB["music_dir (watched by Roon)"]
+    LIB -.->|"Optional Pass 2: complex classical"| BF["backfill-roon + review"]
+    BF -.->|"stop roonserver, apply, start"| LIB
+```
 
 1. **Acquire into the staging folder (`<music_dir>_incoming`):**
    - **CD rip:** Run `abcde` (`~/.abcde.conf` rips verified `-8 --verify` FLACs into `<music_dir>_incoming/<Artist>/<Album>/`, fetches/embeds `folder.jpg`, and writes `MEDIA=CD`, `MUSICBRAINZ_DISCID`, and `MUSICBRAINZ_ALBUMID`). For multi-disc CD sets, move each disc into `CD01/`, `CD02/`, … inside the album folder before ripping the next disc. If a printed barcode/catalog number isn't tagged, pre-tagging it locks onto the exact pressing:
