@@ -23,51 +23,59 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 7. **Consolidate into tested core modules** — Fold all fixes from 20 one-off scripts into `audio_io.py`, `build_proposed_enrichment.py`, `apply_enrichment.py`, and spec-driven `boxset_tool.py`.
 8. **Day-2 quarantine ingest** — Rip/download into an unwatched staging directory (`abcde` + `ingest_incoming.py`), closing the pre-import Roon gap via `--with-roon` (existing streaming twins) and a scoped `backfill-roon` second pass after import.
 
-```mermaid
-flowchart TD
-    subgraph RO ["Read-Only Zone (audio files untouched)"]
-        direction LR
-        CAT["Catalog"] --> REC["Reconcile"]
-        REC --> GEM["Gemini Gate"]
-        GEM --> STG["Stage DB"]
-        STG --> UI["Review UI"]
-    end
-    subgraph WR ["Verified Write Zone"]
-        direction LR
-        DRY["Dry-Run"] --> BAK["Backups + Ledger"]
-        BAK --> APP["Apply"]
-        APP --> VER["Bit-Exact Check"]
-    end
-    UI -->|"approved rows only"| DRY
-```
-
 ---
 
 ## Rules & Safety Model
 
-### Metadata Sources & Tag Synthesis
+### Metadata Sources & Pipeline Flow
 
 ```mermaid
 flowchart TD
-    FILES["Local Audio Files"] --> CAT["catalog_music.py (read-only)"]
-    CAT --> DB["music_catalog.db"]
+    subgraph RO ["Read-Only Zone (audio files untouched)"]
+        CAT["`**1. Catalog**
+        catalog_music.py
+        tags, foreign blocks, covers`"]
 
-    DB --> EXT["reconcile_catalogs.py (Deezer, MB, Discogs, iTunes)"]
-    DB --> AC["reconcile_acoustid.py (Chromaprint waveforms)"]
-    DB --> ROON["reconcile_roon.py (Roon Browse API)"]
+        CAT --> EXT["`**Online Catalogs**
+        Deezer · MusicBrainz
+        Discogs · iTunes`"]
+        CAT --> AC["`**Waveforms**
+        AcoustID
+        Chromaprint`"]
+        CAT --> ROON["`**Local Roon**
+        Roon Browse API
+        classical & credits`"]
 
-    EXT --> GEM{"adjudicate_gemini_decision.py (optional)"}
-    AC --> GEM
-    ROON --> GEM
+        EXT --> GEM["`**2. Adjudicate (optional)**
+        adjudicate_gemini_decision.py
+        release gating & QA flags`"]
+        AC --> GEM
+        ROON --> GEM
 
-    GEM --> ED["Edition Facts: DATE, ORIGINALDATE, label, catno, barcode, IDs"]
-    GEM --> CL["Verified Roon: classical WORK, SECTION, PART, credits"]
-    DB --> LOC["Local Hygiene: foreign FLAC promotion, role & date rules"]
+        GEM --> ED["`**Edition Facts**
+        DATE · ORIGINALDATE
+        label · catno · barcode · IDs`"]
+        GEM --> CL["`**Verified Roon**
+        WORK · SECTION · PART
+        per-track credits`"]
 
-    ED --> BLD["build_proposed_enrichment.py"]
-    CL --> BLD
-    LOC --> BLD
-    BLD --> PROP["proposed_enrichment.db (pending human review)"]
+        ED --> BLD["`**3. Stage Proposals**
+        build_proposed_enrichment.py
+        local hygiene + policy rules → proposed_enrichment.db`"]
+        CL --> BLD
+
+        BLD --> UI["`**4. Human Review**
+        review_ui.py
+        approve, reject, or override`"]
+    end
+
+    UI -->|"approved rows only"| APP
+
+    subgraph WR ["Verified Write Zone"]
+        APP["`**5. Apply & Verify**
+        apply_enrichment.py
+        dry-run · backups · ledger · bit-exact audio check`"]
+    end
 ```
 
 ### Tagging Conventions
@@ -78,15 +86,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EX["Track: Debussy Preludes / Book I / No. 8"]
-    EX --> W["WORK: Preludes, L. 117"]
-    W --> R["Roon"]
-    W --> A["Apple Music / Picard"]
-    R --> R1["SECTION: Book I"]
-    R --> R2["PART: 8. La fille aux cheveux de lin"]
-    A --> A1["MOVEMENTNAME: Book I - La fille aux cheveux de lin"]
-    A --> A2["MOVEMENTNUMBER: 8 / MOVEMENTTOTAL: 12"]
-    A --> A3["GROUPING: Preludes, L. 117 - Book I"]
+    TRK["`**Debussy: Préludes, Book I, No. 8**
+    WORK = Préludes, L. 117`"]
+    TRK --> ROON["`**Roon**
+    SECTION = Book I
+    PART = 8. La fille aux cheveux de lin`"]
+    TRK --> APPLE["`**Apple Music / Picard**
+    MOVEMENTNAME = Book I - La fille aux cheveux de lin
+    MOVEMENTNUMBER = 8 · MOVEMENTTOTAL = 12
+    GROUPING = Préludes, L. 117 - Book I`"]
 ```
 
 ### Write Guards & Verification
@@ -148,18 +156,24 @@ Stage one album—or an entire batch of CD rips and digital downloads (mixing FL
 
 ```mermaid
 flowchart TD
-    subgraph STAGING ["Unwatched Staging Folder"]
-        direction LR
-        IN["CD Rip / Download"] --> PIPE["stage, review, apply"]
-        PIPE --> GATE{"Approved?"}
-        GATE -->|"No: hold back"| PIPE
+    subgraph STAGE ["Unwatched Staging Folder"]
+        ACQ["`**1. Acquire**
+        CD rip (abcde) or digital download`"]
+        ACQ --> RUN["`**2. Stage, Review & Apply**
+        ingest_incoming.py (no Roon downtime)`"]
+        RUN --> CHK{"Approved?"}
+        CHK -->|"No"| HOLD["`**Hold Back**
+        stays in staging for next wave`"]
     end
-    subgraph LIBRARY ["Watched Music Library"]
-        direction LR
-        LIB["Roon Imports"] -.->|"Optional Pass 2: classical"| BF["backfill-roon + review"]
-        BF -.->|"stop roonserver, apply, start"| LIB
+
+    CHK -->|"Yes (--approved-only)"| PROM["`**3. Promote**
+    flac -t + atomic move into music_dir`"]
+
+    subgraph LIVE ["Watched Music Library"]
+        PROM --> ROON["`**Roon Imports & Identifies**`"]
+        ROON -.->|"Optional Pass 2 (complex classical)"| BF["`**backfill-roon**
+        scoped scan → review → stop roonserver → apply`"]
     end
-    GATE -->|"Yes: promote (flac -t + atomic mv)"| LIB
 ```
 
 1. **Acquire into the staging folder (`<music_dir>_incoming`):**
