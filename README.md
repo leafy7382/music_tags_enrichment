@@ -45,6 +45,31 @@ flowchart TD
 
 ## Rules & Safety Model
 
+### Metadata Sources & Tag Synthesis
+
+```mermaid
+flowchart TD
+    FILES["Local Audio Files"] --> CAT["catalog_music.py (read-only)"]
+    CAT --> DB["music_catalog.db"]
+
+    DB --> EXT["reconcile_catalogs.py (Deezer, MB, Discogs, iTunes)"]
+    DB --> AC["reconcile_acoustid.py (Chromaprint waveforms)"]
+    DB --> ROON["reconcile_roon.py (Roon Browse API)"]
+
+    EXT --> GEM{"adjudicate_gemini_decision.py (optional)"}
+    AC --> GEM
+    ROON --> GEM
+
+    GEM --> ED["Edition Facts: DATE, ORIGINALDATE, label, catno, barcode, IDs"]
+    GEM --> CL["Verified Roon: classical WORK, SECTION, PART, credits"]
+    DB --> LOC["Local Hygiene: foreign FLAC promotion, role & date rules"]
+
+    ED --> BLD["build_proposed_enrichment.py"]
+    CL --> BLD
+    LOC --> BLD
+    BLD --> PROP["proposed_enrichment.db (pending human review)"]
+```
+
 ### Tagging Conventions
 - **Dates:** `DATE` is the release/reissue date of this edition (unified across discs of a box set); `ORIGINALDATE` is the original recording or first-release year.
 - **Roles & Multi-Value:** Performers go in `ARTIST` / `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; role-tagged credits (`Name (producer)`, `engineer: Name`) split into `PRODUCER`, `ENGINEER`, and `ARRANGER`. Vorbis (FLAC) and ID3v2.4 (DSF) use native multi-value fields while protecting ensembles listed in `audio_io.NEVER_SPLIT` (disable with `--no-split-multivalue`).
