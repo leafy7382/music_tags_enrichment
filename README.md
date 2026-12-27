@@ -29,54 +29,11 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 
 ### Metadata Sources & Pipeline Flow
 
-```mermaid
-flowchart TD
-    subgraph RO ["Read-Only Zone (audio files untouched)"]
-        CAT["`**1. Catalog**
-        catalog_music.py
-        tags, foreign blocks, covers`"]
-
-        CAT --> EXT["`**Online Catalogs**
-        Deezer · MusicBrainz
-        Discogs · iTunes`"]
-        CAT --> AC["`**Waveforms**
-        AcoustID
-        Chromaprint`"]
-        CAT --> ROON["`**Local Roon**
-        Roon Browse API
-        classical & credits`"]
-
-        EXT --> GEM["`**2. Adjudicate (optional)**
-        adjudicate_gemini_decision.py
-        release gating & QA flags`"]
-        AC --> GEM
-        ROON --> GEM
-
-        GEM --> ED["`**Edition Facts**
-        DATE · ORIGINALDATE
-        label · catno · barcode · IDs`"]
-        GEM --> CL["`**Verified Roon**
-        WORK · SECTION · PART
-        per-track credits`"]
-
-        ED --> BLD["`**3. Stage Proposals**
-        build_proposed_enrichment.py
-        local hygiene + policy rules → proposed_enrichment.db`"]
-        CL --> BLD
-
-        BLD --> UI["`**4. Human Review**
-        review_ui.py
-        approve, reject, or override`"]
-    end
-
-    UI -->|"approved rows only"| APP
-
-    subgraph WR ["Verified Write Zone"]
-        APP["`**5. Apply & Verify**
-        apply_enrichment.py
-        dry-run · backups · ledger · bit-exact audio check`"]
-    end
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/pipeline-flow-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/pipeline-flow-light.webp">
+  <img alt="Metadata sources and enrichment pipeline flow" src="docs/diagrams/pipeline-flow-light.webp">
+</picture>
 
 ### Tagging Conventions
 - **Dates:** `DATE` is the release/reissue date of this edition (unified across discs of a box set); `ORIGINALDATE` is the original recording or first-release year.
@@ -84,18 +41,11 @@ flowchart TD
 - **Hygiene:** NFC Unicode normalization, ISO date cleanup (including swapped `YYYY-DD-MM`), barcode/catalog-number validation, genre normalization, and canonical entity/label names.
 - **Classical Hierarchy:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`):
 
-```mermaid
-flowchart TD
-    TRK["`**Debussy: Préludes, Book I, No. 8**
-    WORK = Préludes, L. 117`"]
-    TRK --> ROON["`**Roon**
-    SECTION = Book I
-    PART = 8. La fille aux cheveux de lin`"]
-    TRK --> APPLE["`**Apple Music / Picard**
-    MOVEMENTNAME = Book I - La fille aux cheveux de lin
-    MOVEMENTNUMBER = 8 · MOVEMENTTOTAL = 12
-    GROUPING = Préludes, L. 117 - Book I`"]
-```
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/classical-hierarchy-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/classical-hierarchy-light.webp">
+    <img alt="Dual-compatible classical hierarchy tags for Roon and Apple Music / Picard" src="docs/diagrams/classical-hierarchy-light.webp">
+  </picture>
 
 ### Write Guards & Verification
 - Everything up through `review_ui.py` is read-only toward audio files. `apply_enrichment.py` writes **only** rows marked `review_decision = 'approved'` (preferring `reviewer_override` when set).
@@ -154,27 +104,11 @@ All keys are optional. When `acoustid_fingerprints`, `gemini_adjudications`, or 
 
 Stage one album—or an entire batch of CD rips and digital downloads (mixing FLAC, DSF, ALAC, AAC, `<Artist>/<Album>/`, `<Album>/`, and `<Boxset>/CD01/` layouts)—outside the watched music directory so reconciliation, review, and tagging finish before Roon sees the files.
 
-```mermaid
-flowchart TD
-    subgraph STAGE ["Unwatched Staging Folder"]
-        ACQ["`**1. Acquire**
-        CD rip (abcde) or digital download`"]
-        ACQ --> RUN["`**2. Stage, Review & Apply**
-        ingest_incoming.py (no Roon downtime)`"]
-        RUN --> CHK{"Approved?"}
-        CHK -->|"No"| HOLD["`**Hold Back**
-        stays in staging for next wave`"]
-    end
-
-    CHK -->|"Yes (--approved-only)"| PROM["`**3. Promote**
-    flac -t + atomic move into music_dir`"]
-
-    subgraph LIVE ["Watched Music Library"]
-        PROM --> ROON["`**Roon Imports & Identifies**`"]
-        ROON -.->|"Optional Pass 2 (complex classical)"| BF["`**backfill-roon**
-        scoped scan → review → stop roonserver → apply`"]
-    end
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/ingest-workflow-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/ingest-workflow-light.webp">
+  <img alt="Quarantine ingest, wave promotion, and optional Pass 2 Roon backfill workflow" src="docs/diagrams/ingest-workflow-light.webp">
+</picture>
 
 1. **Acquire into the staging folder (`<music_dir>_incoming`):**
    - **CD rip:** Run `abcde` (`~/.abcde.conf` rips verified `-8 --verify` FLACs into `<music_dir>_incoming/<Artist>/<Album>/`, fetches/embeds `folder.jpg`, and writes `MEDIA=CD`, `MUSICBRAINZ_DISCID`, and `MUSICBRAINZ_ALBUMID`). For multi-disc CD sets, move each disc into `CD01/`, `CD02/`, … inside the album folder before ripping the next disc. If a printed barcode/catalog number isn't tagged, pre-tagging it locks onto the exact pressing:
@@ -285,6 +219,7 @@ Spec-driven organizer for FLAC, DSF, and MP4/M4A supporting `flat_split`, `conso
 | `boxset_tool.py` | Spec-driven multi-disc box-set organizer |
 | `ingest_incoming.py` | Quarantine-first CD/download ingest wrapper + `backfill-roon` |
 | `examples/abcde.conf` | Portable `abcde` CD-ripping config template (MusicBrainz DiscID/AlbumID, `folder.jpg`, verified FLAC) |
+| `docs/diagrams/` | Light and dark architecture/workflow diagrams embedded in `README.md` |
 | `_agents/skills/music-enrichment/SKILL.md` | Portable agent skill encoding the workflow router, safety invariants, and verification checklist |
 | `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`) |
 
