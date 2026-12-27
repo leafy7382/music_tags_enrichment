@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Music Tag Review</title>
+<style>
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --subtle: #f0f0ec;
+  --border: #e4e4df;
+  --border-strong: #d0d0c8;
+  --text: #18181b;
+  --text-2: #52525b;
+  --text-3: #8c8c96;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --ok: #15803d;
+  --ok-soft: #f0fdf4;
+  --warn: #a16207;
+  --warn-soft: #fefce8;
+  --del: #b91c1c;
+  --del-soft: #fef2f2;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+[data-theme="dark"] {
+  --bg: #111214;
+  --surface: #18191c;
+  --subtle: #202226;
+  --border: #2a2d33;
+  --border-strong: #3a3e47;
+  --text: #ededef;
+  --text-2: #a0a3ad;
+  --text-3: #6c707c;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.12);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.10);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.10);
+  --del: #f87171;
+  --del-soft: rgba(248, 113, 113, 0.10);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font-family: inherit; font-size: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+/* Minimal Top Bar */
+.topbar {
+  height: 52px; padding: 0 20px; background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex-shrink: 0;
+}
+.topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.title-mark { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; white-space: nowrap; }
+.ro-note { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.ro-note::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: middle; }
+
+.seg {
+  display: inline-flex; background: var(--subtle); padding: 3px; border-radius: 7px; gap: 2px;
+}
+.seg button {
+  border: none; background: transparent; padding: 4px 10px; border-radius: 5px;
+  font-size: 12.5px; font-weight: 500; color: var(--text-2); cursor: pointer;
+}
+.seg button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.progress-text { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.btn {
+  height: 32px; padding: 0 12px; border-radius: 6px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-size: 13px; font-weight: 500;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--subtle); }
+.btn.primary { background: var(--text); color: var(--surface); border-color: var(--text); }
+.btn.primary:hover { opacity: 0.88; background: var(--text); }
+.btn.subtle-btn { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn.subtle-btn:hover { background: var(--subtle); color: var(--text); }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn.ok-active { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.btn.del-active { background: var(--del-soft); color: var(--del); border-color: var(--del); }
+.btn.warn-active { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+
+/* Workspace Split */
+.workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+/* Left Queue Rail */
+.rail {
+  width: 340px; min-width: 280px; border-right: 1px solid var(--border);
+  background: var(--surface); display: flex; flex-direction: column;
+}
+.rail-controls {
+  padding: 12px; border-bottom: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.input, .select {
+  width: 100%; height: 34px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); font-size: 13px;
+}
+.input:focus, .select:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+.rail-meta {
+  padding: 7px 14px; font-size: 11.5px; color: var(--text-3);
+  border-bottom: 1px solid var(--border); display: flex; justify-content: space-between;
+}
+.rail-list { flex: 1; overflow-y: auto; }
+.album-row {
+  padding: 11px 14px; border-bottom: 1px solid var(--border);
+  cursor: pointer; display: flex; align-items: flex-start; gap: 10px;
+}
+.album-row:hover { background: var(--subtle); }
+.album-row.selected { background: var(--accent-soft); }
+.dot {
+  width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0;
+  background: var(--border-strong);
+}
+.dot.approved { background: var(--ok); }
+.dot.needs_edit { background: var(--warn); }
+.dot.rejected { background: var(--del); }
+.row-text { min-width: 0; flex: 1; }
+.row-title-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.row-id {
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+  font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+.row-title { font-weight: 500; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-sub { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+
+/* Right Editorial Detail Pane */
+.canvas { flex: 1; overflow-y: auto; background: var(--bg); }
+.canvas-inner { max-width: 920px; margin: 0 auto; padding: 24px 32px 80px; }
+.empty-state { padding: 80px 24px; text-align: center; color: var(--text-3); }
+
+/* Sticky Album Header */
+.album-head {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--bg); padding: 14px 0 16px; margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex; gap: 16px; align-items: flex-start;
+}
+.cover {
+  width: 64px; height: 64px; border-radius: 6px; background: var(--subtle);
+  flex-shrink: 0; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+}
+.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.head-main { flex: 1; min-width: 0; }
+.head-title { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+.head-sub { font-size: 12.5px; color: var(--text-2); margin-top: 3px; word-break: break-word; }
+.head-path { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); margin-top: 2px; word-break: break-all; }
+.action-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+
+/* Cards & Editorial Sections */
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 18px; overflow: hidden;
+}
+.card-head {
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.card-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.card-sub { font-size: 12px; color: var(--text-3); }
+
+.callout {
+  padding: 13px 16px; background: var(--surface);
+  border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: 7px; margin-bottom: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.callout-title { font-weight: 600; font-size: 13px; }
+.callout-desc { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+
+/* Diff Rows (Album-Wide) */
+.diff-row {
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+  display: grid; grid-template-columns: 148px 1fr auto; gap: 16px; align-items: start;
+}
+.diff-row:last-child { border-bottom: none; }
+.diff-label { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text-2); padding-top: 2px; }
+.diff-meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; font-family: var(--sans); font-weight: 400; }
+.diff-before {
+  font-size: 13px; color: var(--del); text-decoration: line-through;
+  background: var(--del-soft); display: inline-block; padding: 1px 6px; border-radius: 4px;
+  margin-bottom: 4px; word-break: break-word;
+}
+.diff-after {
+  font-size: 13.5px; color: var(--ok); font-weight: 500;
+  background: var(--ok-soft); display: inline-block; padding: 1px 6px; border-radius: 4px;
+  word-break: break-word;
+}
+.diff-why { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.diff-controls { display: flex; gap: 5px; align-items: center; }
+
+/* Track List */
+.track-row { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.track-row:last-child { border-bottom: none; }
+.track-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.track-num { font-family: var(--mono); font-size: 12px; color: var(--text-3); margin-right: 8px; }
+.track-name { font-weight: 500; font-size: 13.5px; }
+.track-grid {
+  margin-top: 8px; padding-left: 24px;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.kv-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+.kv-k { font-family: var(--mono); font-size: 11px; color: var(--text-3); min-width: 96px; }
+.kv-v { color: var(--text); }
+.kv-muted { color: var(--text-3); }
+.kv-actions { display: inline-flex; gap: 4px; align-items: center; margin-left: auto; }
+.track-edit { margin-top: 6px; padding-left: 104px; display: flex; gap: 6px; align-items: center; }
+.track-edit input {
+  flex: 1; max-width: 440px; height: 28px; padding: 0 8px; border-radius: 5px;
+  border: 1px solid var(--border-strong); background: var(--bg); font-size: 12.5px;
+}
+
+/* Disclosure drawers (Additive IDs & External Sources) */
+details.drawer {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 16px;
+}
+details.drawer summary {
+  padding: 11px 16px; cursor: pointer; font-size: 13px; font-weight: 500;
+  color: var(--text-2); list-style: none; display: flex; justify-content: space-between; align-items: center;
+}
+details.drawer summary::-webkit-details-marker { display: none; }
+details.drawer[open] summary { border-bottom: 1px solid var(--border); color: var(--text); }
+.drawer-body { padding: 0; }
+.simple-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.simple-table th, .simple-table td { padding: 8px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.simple-table th { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.03em; background: var(--subtle); }
+.simple-table tr:last-child td { border-bottom: none; }
+
+.note-box {
+  display: flex; gap: 8px; margin-top: 10px;
+}
+.note-box input {
+  flex: 1; height: 30px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); font-size: 12.5px;
+}
+
+.inline-edit { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+.inline-edit input {
+  flex: 1; height: 28px; padding: 0 8px; border-radius: 5px;
+  border: 1px solid var(--border-strong); background: var(--bg); font-size: 12.5px;
+}
+
+/* Footer Hints */
+.foot {
+  height: 30px; padding: 0 20px; background: var(--surface);
+  border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+}
+kbd {
+  font-family: var(--mono); font-size: 10.5px; padding: 1px 5px;
+  border: 1px solid var(--border-strong); border-radius: 4px; background: var(--subtle); color: var(--text-2);
+}
+
+.toast {
+  position: fixed; right: 20px; bottom: 42px; z-index: 50;
+  padding: 9px 14px; border-radius: 7px; background: var(--text); color: var(--surface);
+  font-size: 12.5px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 0.16s;
+}
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="title-mark">Music Tag Review</span>
+      <span class="ro-note">$HOME/Music read-only</span>
+      <div class="seg" id="phaseSeg">
+        <button data-phase="phase1" class="active">Phase 1 · FLAC</button>
+        <button data-phase="phase2">Phase 2 · ALAC / DSF / AAC</button>
+        <button data-phase="all">All</button>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="progress-text" id="progressText">Loading…</span>
+      <a class="btn" href="/api/export/approved" download>Export Plan</a>
+      <button class="btn subtle-btn" id="themeBtn">Dark</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="rail">
+      <div class="rail-controls">
+        <input class="input" id="searchInput" type="search" placeholder="Filter by #ID, album, artist, composer…" />
+        <select class="select" id="focusSelect">
+          <option value="pending">Pending review</option>
+          <option value="has_pending_tags">Has pending tags (incl. new enrichments)</option>
+          <option value="unmatched">Unmatched / Low confidence</option>
+          <option value="foreign">Foreign FLACs (promote + strip)</option>
+          <option value="untagged">Completely untagged</option>
+          <option value="dates">Date &amp; reissue changes</option>
+          <option value="classical">Classical work / part / titles</option>
+          <option value="mixed_composer">Mixed-composer albums</option>
+          <option value="approved">Approved albums</option>
+          <option value="needs_edit">Needs edit / Rejected</option>
+          <option value="all">All albums</option>
+        </select>
+      </div>
+      <div class="rail-meta">
+        <span id="railCount">0 albums</span>
+        <span>j / k to step</span>
+      </div>
+      <div class="rail-list" id="albumList"></div>
+    </aside>
+
+    <main class="canvas" id="canvas">
+      <div class="canvas-inner" id="detailRoot">
+        <div class="empty-state">Select an album on the left to review what changes.</div>
+      </div>
+    </main>
+  </div>
+
+  <footer class="foot">
+    <div><kbd>a</kbd> Approve &amp; Next · <kbd>e</kbd> Needs Edit · <kbd>x</kbd> Reject · <kbd>j</kbd>/<kbd>k</kbd> Next/Prev · <kbd>/</kbd> Search</div>
+    <div id="footMeta">Staging DB: proposed_enrichment.db</div>
+  </footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  phase: "phase1",
+  focus: "pending",
+  q: "",
+  stats: null,
+  albums: [],
+  selectedId: null,
+  detail: null,
+  editingKey: null,
+  editingTrackComposerId: null,
+  showAllUnchangedTracks: false,
+};
+
+function esc(s) {
+  if (s === null || s === undefined) return "";
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+async function apiGet(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function apiPost(url, data) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function phaseLabel(p) {
+  if (p === "phase1_flac") return "Phase 1 · FLAC (Vorbis UTF-8)";
+  if (p === "phase2_alac_to_flac") return "Phase 2a · ALAC → FLAC (Vorbis UTF-8)";
+  if (p === "phase2_dsf_id3v24") return "Phase 2b · DSF (ID3v2.4 UTF-8)";
+  if (p === "phase2_m4a_aac") return "Phase 2c · M4A AAC (MP4 Atoms)";
+  return p || "";
+}
+
+async function refreshStats() {
+  state.stats = await apiGet("/api/stats");
+  const c = state.stats.counts;
+  const approvedAlbs = state.stats.album_status.approved || 0;
+  document.getElementById("progressText").textContent =
+    `${approvedAlbs} / ${c.total_albums} albums approved · ${c.approved_tags.toLocaleString()} / ${c.total_tags.toLocaleString()} tags`;
+  const sp = state.stats.safe_additive_phase1;
+  document.getElementById("footMeta").textContent =
+    `Phase 1 safe additive IDs: ${(sp.approved||0).toLocaleString()} / ${(sp.total||0).toLocaleString()} approved · proposed_enrichment.db`;
+}
+
+async function loadAlbums(keepSelection = true) {
+  const qs = new URLSearchParams({ phase: state.phase, focus: state.focus });
+  if (state.q.trim()) qs.set("q", state.q.trim());
+  const res = await apiGet("/api/albums?" + qs.toString());
+  state.albums = res.items;
+  renderRail();
+  if (!state.albums.length) {
+    state.selectedId = null;
+    state.detail = null;
+    document.getElementById("detailRoot").innerHTML = `<div class="empty-state">No albums in this view.</div>`;
+    return;
+  }
+  const exists = keepSelection && state.albums.some(a => a.source_album_id === state.selectedId);
+  if (!exists) {
+    await selectAlbum(state.albums[0].source_album_id);
+  }
+}
+
+function renderRail() {
+  const selIdx = state.albums.findIndex(a => a.source_album_id === state.selectedId);
+  document.getElementById("railCount").textContent = selIdx >= 0
+    ? `${selIdx + 1} / ${state.albums.length} albums`
+    : `${state.albums.length} albums`;
+  const el = document.getElementById("albumList");
+  el.innerHTML = state.albums.map((a, idx) => {
+    const title = a.proposed_album || a.local_album || a.dir_path.split("/").pop();
+    const artist = a.proposed_albumartist || a.local_albumartist || a.roon_artist || "Unknown artist";
+    const sel = a.source_album_id === state.selectedId ? "selected" : "";
+    const pendingNote = a.pending_review_tags > 0 ? `${a.pending_review_tags} to check` : (a.review_status === "approved" ? "Approved" : "Ready");
+    return `
+      <div class="album-row ${sel}" data-id="${a.source_album_id}">
+        <span class="dot ${esc(a.review_status)}"></span>
+        <div class="row-text">
+          <div class="row-title-line">
+            <span class="row-id" title="List #${idx + 1} · Album ID #${a.source_album_id}">#${a.source_album_id}</span>
+            <div class="row-title" title="${esc(title)}">${esc(title)}</div>
+          </div>
+          <div class="row-sub">${esc(artist)} · ${a.track_count}t · ${esc(pendingNote)}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+  el.querySelectorAll(".album-row").forEach(row => {
+    row.onclick = () => selectAlbum(Number(row.dataset.id));
+  });
+}
+
+async function selectAlbum(id, opts = {}) {
+  const sameAlbum = state.selectedId === id;
+  const prevScroll = document.getElementById("canvas").scrollTop;
+  state.selectedId = id;
+  if (!opts.keepEditing) {
+    state.editingKey = null;
+    state.editingTrackComposerId = null;
+  }
+  if (!sameAlbum) state.showAllUnchangedTracks = false;
+  renderRail();
+  const selRow = document.querySelector(`.album-row[data-id="${id}"]`);
+  if (selRow && !sameAlbum) selRow.scrollIntoView({ block: "nearest" });
+  state.detail = await apiGet(`/api/albums/${id}`);
+  renderDetail();
+  document.getElementById("canvas").scrollTop = opts.preserveScroll ? prevScroll : 0;
+}
+
+function nextAlbumIdAfter(currentId) {
+  const idx = state.albums.findIndex(a => a.source_album_id === currentId);
+  if (idx >= 0 && idx + 1 < state.albums.length) return state.albums[idx + 1].source_album_id;
+  if (idx > 0) return state.albums[idx - 1].source_album_id;
+  return null;
+}
+
+function renderDetail() {
+  const root = document.getElementById("detailRoot");
+  const d = state.detail;
+  if (!d) return;
+  const a = d.album;
+  const aid = a.source_album_id;
+
+  const title = a.proposed_album || a.local_album || a.dir_path;
+  const artist = a.proposed_albumartist || a.local_albumartist || a.roon_artist || "—";
+  const cover = `<img src="/api/album-cover/${aid}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'), {textContent: '${esc(a.formats || "")}'}))" />`;
+
+  // Special callouts (only when genuinely relevant to this album)
+  let callouts = "";
+  if (d.foreign_flac_profile) {
+    const fp = d.foreign_flac_profile;
+    const mb = ((d.strip_summary.bytes || 0) / 1048576).toFixed(2);
+    const artTxt = d.artwork_summary.total > 0 ? ` + ${d.artwork_summary.total} embedded covers` : "";
+    const approved = d.strip_summary.files > 0 && d.strip_summary.approved === d.strip_summary.files;
+    callouts += `
+      <div class="callout">
+        <div>
+          <div class="callout-title">Foreign FLAC Promotion &amp; Cleanup (4B · ${esc(fp.mode.replace("_", " "))})</div>
+          <div class="callout-desc">
+            Promotes ${fp.flac_file_count} files to native UTF-8 Vorbis${artTxt}, then strips ${d.strip_summary.blocks} foreign blocks (${mb} MB).
+            ${fp.cp950_tag_rows ? ` Includes ${fp.cp950_tag_rows} CP950→UTF-8 tags.` : ""}
+          </div>
+        </div>
+        <button class="btn sm ${approved ? "ok-active" : ""}" id="btnForeignBundle">
+          ${approved ? "Approved ✓" : "Approve 4B Bundle"}
+        </button>
+      </div>
+    `;
+  }
+  if (d.alac_summary && d.alac_summary.files > 0) {
+    const approved = d.alac_summary.approved === d.alac_summary.files;
+    callouts += `
+      <div class="callout">
+        <div>
+          <div class="callout-title">Lossless ALAC → FLAC Rewrap (Phase 2a · ${d.alac_summary.files} files)</div>
+          <div class="callout-desc">Bit-exact PCM MD5 verified rewrap to FLAC before writing native UTF-8 Vorbis tags.</div>
+        </div>
+        <button class="btn sm ${approved ? "ok-active" : ""}" id="btnAlacApprove">
+          ${approved ? "Approved ✓" : "Approve Rewrap"}
+        </button>
+      </div>
+    `;
+  }
+  if (a.enrichment_gate === "manual_or_unmatched") {
+    callouts += `
+      <div class="callout" style="border-left-color: var(--warn)">
+        <div>
+          <div class="callout-title">Needs Careful Check (${esc(a.adjudicated_source === "other" ? "No confirmed external edition" : "Lower automated confidence")})</div>
+          <div class="callout-desc">Inspect the proposed fields below and open External Sources at the bottom if needed before approving.</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Section 1: Album-wide meaningful changes (only fields that actually change!)
+  const albumWideHtml = d.album_wide_changes.length
+    ? d.album_wide_changes.map(c => {
+        const isEdit = state.editingKey === c.tag_key;
+        return `
+          <div class="diff-row">
+            <div>
+              <div class="diff-label">${esc(c.tag_key)}</div>
+              <div class="diff-meta">${c.file_count === d.total_tracks ? `All ${c.file_count} tracks` : `${c.file_count} of ${d.total_tracks} tracks`} · ${esc(c.target_field)}</div>
+            </div>
+            <div>
+              ${c.current_value ? `<div><span class="diff-before">${esc(c.current_value)}</span></div>` : ""}
+              <div><span class="diff-after">${esc(c.effective_value || "(remove)")}</span></div>
+              <div class="diff-why">${esc(c.change_reason)}</div>
+              ${isEdit ? `
+                <div class="inline-edit">
+                  <input id="editValInput" value="${esc(c.effective_value || "")}" />
+                  <button class="btn sm primary" data-save-key="${esc(c.tag_key)}">Save</button>
+                  <button class="btn sm" id="cancelEditBtn">Cancel</button>
+                </div>
+              ` : ""}
+            </div>
+            <div class="diff-controls">
+              <button class="btn sm ${c.status === "approved" ? "ok-active" : ""}" data-key-dec="approved" data-key="${esc(c.tag_key)}" title="Approve for album">✓</button>
+              <button class="btn sm ${c.status === "rejected" ? "del-active" : ""}" data-key-dec="rejected" data-key="${esc(c.tag_key)}" title="Reject for album">✗</button>
+              <button class="btn sm" data-edit-key="${esc(c.tag_key)}">Edit</button>
+            </div>
+          </div>
+        `;
+      }).join("")
+    : `<div style="padding:16px; color:var(--text-3); font-size:13px;">No album-wide text changes (only additive IDs or per-track changes below).</div>`;
+
+  // Section 2: Tracks & Per-Track Composers (grouped cleanly by track!)
+  const allTracks = d.all_tracks || d.per_track_changes || [];
+  const distinctComps = d.distinct_composers || [];
+  const isMixed = Boolean(d.is_mixed_composer);
+  const needsTruncation = !state.showAllUnchangedTracks && allTracks.length > 60 && !isMixed && d.per_track_changes.length > 0 && d.per_track_changes.length < allTracks.length;
+  const visibleTracks = needsTruncation ? d.per_track_changes : allTracks;
+
+  const renderTrackRow = (tr, i) => {
+    const tc = tr.title_change;
+    const cc = tr.composer_change;
+    const cl = tr.classical || {};
+    const w = cl.WORK, sec = cl.SECTION, pt = cl.PART, mn = cl.MOVEMENTNAME, mnum = cl.MOVEMENTNUMBER, mtot = cl.MOVEMENTTOTAL;
+    const isEditingComp = state.editingTrackComposerId === tr.file_id;
+    const effComp = tr.effective_composer || "";
+    const compLine = cc
+      ? `
+        <div class="kv-line">
+          <span class="kv-k">COMPOSER</span>
+          <span>
+            ${cc.current_value ? `<span class="diff-before">${esc(cc.current_value)}</span> ` : ""}
+            <span class="diff-after">${esc(effComp || "(remove)")}</span>
+          </span>
+          <span class="kv-actions">
+            <button class="btn sm ${cc.review_decision === "approved" ? "ok-active" : ""}" data-tid="${cc.id}" data-tdec="approved" title="Approve track composer">✓</button>
+            <button class="btn sm ${cc.review_decision === "rejected" ? "del-active" : ""}" data-tid="${cc.id}" data-tdec="rejected" title="Reject track composer">✗</button>
+            <button class="btn sm" data-edit-tr-comp="${tr.file_id}">Edit</button>
+          </span>
+        </div>
+      `
+      : `
+        <div class="kv-line">
+          <span class="kv-k">COMPOSER</span>
+          <span class="${effComp ? "kv-v" : "kv-muted"}">${esc(effComp || "—")}</span>
+          <span class="kv-actions">
+            <button class="btn sm subtle-btn" data-edit-tr-comp="${tr.file_id}">Edit</button>
+          </span>
+        </div>
+      `;
+
+    return `
+      <div class="track-row">
+        <div class="track-top">
+          <div>
+            <span class="track-num">${esc(tr.tracknumber || String(i + 1))}</span>
+            <span class="track-name">${esc(tr.current_title || tr.filename)}</span>
+          </div>
+        </div>
+        <div class="track-grid">
+          ${compLine}
+          ${isEditingComp ? `
+            <div class="track-edit">
+              <input id="editTrCompInput" value="${esc(effComp)}" placeholder="Per-track COMPOSER (blank to clear)…" />
+              <button class="btn sm primary" data-save-tr-comp="${tr.file_id}">Save</button>
+              <button class="btn sm" id="cancelTrCompBtn">Cancel</button>
+            </div>
+          ` : ""}
+          ${tc ? `
+            <div class="kv-line">
+              <span class="kv-k">TITLE</span>
+              <span>
+                ${tc.current_value ? `<span class="diff-before">${esc(tc.current_value)}</span> ` : ""}
+                <span class="diff-after">${esc(tc.reviewer_override || tc.proposed_value)}</span>
+              </span>
+              <span class="kv-actions">
+                <button class="btn sm ${tc.review_decision === "approved" ? "ok-active" : ""}" data-tid="${tc.id}" data-tdec="approved">✓</button>
+                <button class="btn sm ${tc.review_decision === "rejected" ? "del-active" : ""}" data-tid="${tc.id}" data-tdec="rejected">✗</button>
+              </span>
+            </div>
+          ` : ""}
+          ${w ? `<div class="kv-line"><span class="kv-k">WORK</span><span class="kv-v">${esc(w.reviewer_override || w.proposed_value)}</span></div>` : ""}
+          ${sec ? `<div class="kv-line"><span class="kv-k">SECTION (Roon)</span><span class="kv-v">${esc(sec.reviewer_override || sec.proposed_value)}</span></div>` : ""}
+          ${pt ? `<div class="kv-line"><span class="kv-k">PART (Roon)</span><span class="kv-v">${esc(pt.reviewer_override || pt.proposed_value)}</span></div>` : ""}
+          ${mn ? `<div class="kv-line"><span class="kv-k">MVT (Apple)</span><span class="kv-v">${mnum ? esc(mnum.proposed_value) + (mtot ? "/" + esc(mtot.proposed_value) : "") + " · " : ""}${esc(mn.reviewer_override || mn.proposed_value)}</span></div>` : ""}
+          ${tr.other_changes.map(oc => `
+            <div class="kv-line">
+              <span class="kv-k">${esc(oc.tag_key)}</span>
+              <span>
+                ${oc.current_value ? `<span class="diff-before">${esc(oc.current_value)}</span> ` : ""}
+                <span class="diff-after">${esc(oc.reviewer_override || oc.proposed_value || "(remove)")}</span>
+              </span>
+              <span class="kv-actions">
+                <button class="btn sm ${oc.review_decision === "approved" ? "ok-active" : ""}" data-tid="${oc.id}" data-tdec="approved">✓</button>
+                <button class="btn sm ${oc.review_decision === "rejected" ? "del-active" : ""}" data-tid="${oc.id}" data-tdec="rejected">✗</button>
+              </span>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  };
+
+  const trackCardSub = isMixed
+    ? `Mixed composers (${distinctComps.length}): ${distinctComps.slice(0, 6).join(" · ")}${distinctComps.length > 6 ? " …" : ""}`
+    : (d.classical_summary ? "Per-track composer + Roon WORK/SECTION/PART & Apple MOVEMENTNAME" : "Per-track composer & titles");
+
+  const perTrackHtml = allTracks.length
+    ? (d.show_tracks_expanded
+        ? `
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Tracks &amp; Per-Track Composers (${visibleTracks.length}${visibleTracks.length !== allTracks.length ? " of " + allTracks.length : ""})</span>
+              <span class="card-sub">${esc(trackCardSub)}</span>
+            </div>
+            ${visibleTracks.map((tr, i) => renderTrackRow(tr, i)).join("")}
+            ${needsTruncation ? `
+              <div style="padding:10px 16px; border-top:1px solid var(--border); text-align:center;">
+                <button class="btn sm" id="btnShowAllTracks">Show all ${allTracks.length} tracks</button>
+              </div>
+            ` : ""}
+          </div>
+        `
+        : `
+          <details class="drawer">
+            <summary>
+              <span>Tracks &amp; Per-Track Composers (${allTracks.length} tracks · no per-track diffs)</span>
+              <span class="card-sub">Click to view or edit per-track COMPOSER</span>
+            </summary>
+            <div class="drawer-body">
+              ${allTracks.map((tr, i) => renderTrackRow(tr, i)).join("")}
+            </div>
+          </details>
+        `)
+    : "";
+
+  // Collapsed Drawer 1: Additive IDs & Catalog Provenance
+  const idsTotal = d.additive_ids.reduce((s, x) => s + x.file_count, 0);
+  const idsApproved = d.additive_ids.reduce((s, x) => s + x.approved_count, 0);
+  const additiveDrawer = d.additive_ids.length
+    ? `
+      <details class="drawer">
+        <summary>
+          <span>Additive IDs &amp; Release Identifiers (${d.additive_ids.length} fields · ${idsApproved}/${idsTotal} approved)</span>
+          <span class="card-sub">Click to inspect</span>
+        </summary>
+        <div class="drawer-body">
+          <table class="simple-table">
+            <thead><tr><th>Field</th><th>Target</th><th>Value (Sample)</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              ${d.additive_ids.map(x => `
+                <tr>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(x.tag_key)}</td>
+                  <td style="font-family:var(--mono);font-size:11.5px;color:var(--text-3)">${esc(x.target_field)}</td>
+                  <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${esc(x.sample_value || "")}${x.distinct_values > 1 ? ` <span style="color:var(--text-3)">(${x.file_count} per-track IDs)</span>` : ""}</td>
+                  <td style="font-size:12px;color:var(--text-2)">${x.approved_count}/${x.file_count} approved</td>
+                  <td style="white-space:nowrap">
+                    <button class="btn sm ${x.status === "approved" ? "ok-active" : ""}" data-key-dec="approved" data-key="${esc(x.tag_key)}">✓</button>
+                    <button class="btn sm ${x.status === "rejected" ? "del-active" : ""}" data-key-dec="rejected" data-key="${esc(x.tag_key)}">✗</button>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `
+    : "";
+
+  // Collapsed Drawer 2: Reference & External Sources (Roon / MB / Discogs / iTunes)
+  const adj = d.adjudication || {};
+  const probMap = {
+    roon: adj.roon_same_release_prob,
+    musicbrainz: adj.mb_same_release_prob,
+    discogs: adj.discogs_same_release_prob,
+    itunes: adj.itunes_same_release_prob,
+    acoustid: adj.acoustid_same_release_prob,
+    deezer: adj.deezer_same_release_prob,
+  };
+  const sourcesDrawer = `
+    <details class="drawer">
+      <summary>
+        <span>Compare External Sources &amp; Roon Core (${d.matches.length} matched · best: ${esc(a.adjudicated_source || "none")})</span>
+        <span class="card-sub">Click to inspect</span>
+      </summary>
+      <div class="drawer-body">
+        <table class="simple-table">
+          <thead><tr><th>Source</th><th>Match</th><th>Title / Artist</th><th>Date · Label / CatNo</th><th>Tracks</th></tr></thead>
+          <tbody>
+            ${d.matches.map(m => {
+              const p = probMap[m.source];
+              const pStr = p !== undefined && p !== null ? `${Math.round(p * 100)}%` : m.confidence_tier;
+              const link = m.remote_url ? ` <a href="${esc(m.remote_url)}" target="_blank" rel="noopener">↗</a>` : "";
+              return `
+                <tr>
+                  <td style="font-weight:600;text-transform:capitalize">${esc(m.source)}${link}</td>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(pStr)}</td>
+                  <td><div>${esc(m.remote_title || "—")}</div><div style="color:var(--text-3);font-size:12px">${esc(m.remote_artist || "—")}</div></td>
+                  <td style="font-size:12px;color:var(--text-2)">${esc(m.remote_date || "—")}<br/>${esc(m.remote_label || "—")} ${m.remote_catno ? "· " + esc(m.remote_catno) : ""}</td>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(m.remote_track_count ?? "—")}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  `;
+
+  root.innerHTML = `
+    <div class="album-head">
+      <div class="cover">${cover}</div>
+      <div class="head-main">
+        <h1 class="head-title">${esc(title)}</h1>
+        <div class="head-sub">${esc(artist)} · ${a.track_count} tracks · ${esc(phaseLabel(a.rollout_phase))}</div>
+        <div class="head-path">#${aid} · ${esc(a.dir_path)}</div>
+        <div class="action-bar">
+          <button class="btn primary" id="btnApproveNext">Approve &amp; Next →</button>
+          <button class="btn ${a.review_status === "needs_edit" ? "warn-active" : ""}" id="btnNeedsEdit">Needs Edit</button>
+          <button class="btn ${a.review_status === "rejected" ? "del-active" : ""}" id="btnReject">Reject</button>
+          <button class="btn subtle-btn" id="btnReset">Reset</button>
+        </div>
+        <div class="note-box">
+          <input id="noteInput" placeholder="Optional note for this album…" value="${esc(a.reviewer_notes || "")}" />
+          <button class="btn sm" id="btnSaveNote">Save Note</button>
+        </div>
+      </div>
+    </div>
+
+    ${callouts}
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Album-Wide Changes</span>
+        <span class="card-sub">Only fields that differ from disk are shown</span>
+      </div>
+      ${albumWideHtml}
+    </div>
+
+    ${perTrackHtml}
+    ${additiveDrawer}
+    ${sourcesDrawer}
+  `;
+
+  // Wire actions
+  document.getElementById("btnApproveNext").onclick = async () => {
+    const nextId = nextAlbumIdAfter(aid);
+    await apiPost(`/api/albums/${aid}/review`, { review_status: "approved", cascade_tags: "pending_only" });
+    toast("Approved album");
+    await refreshStats();
+    await loadAlbums(false);
+    if (nextId && state.albums.some(x => x.source_album_id === nextId)) {
+      await selectAlbum(nextId);
+    }
+  };
+  document.getElementById("btnNeedsEdit").onclick = async () => {
+    await apiPost(`/api/albums/${aid}/review`, { review_status: "needs_edit" });
+    toast("Marked Needs Edit");
+    await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid)]);
+  };
+  document.getElementById("btnReject").onclick = async () => {
+    await apiPost(`/api/albums/${aid}/review`, { review_status: "rejected", cascade_tags: "reject_all" });
+    toast("Rejected album & staged changes");
+    await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid)]);
+  };
+  document.getElementById("btnReset").onclick = async () => {
+    await apiPost(`/api/albums/${aid}/review`, { review_status: "pending_review", cascade_tags: "reset_all" });
+    toast("Reset album to pending");
+    await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid)]);
+  };
+  document.getElementById("btnSaveNote").onclick = async () => {
+    await apiPost(`/api/albums/${aid}/review`, { reviewer_notes: document.getElementById("noteInput").value });
+    toast("Saved note");
+  };
+
+  if (document.getElementById("btnForeignBundle")) {
+    document.getElementById("btnForeignBundle").onclick = async () => {
+      const approved = d.strip_summary.files > 0 && d.strip_summary.approved === d.strip_summary.files;
+      await apiPost(`/api/albums/${aid}/special`, { kind: "foreign_bundle", review_decision: approved ? "pending" : "approved" });
+      toast(approved ? "Reset 4B bundle to pending" : "Approved 4B foreign promotion & strip");
+      await Promise.all([refreshStats(), selectAlbum(aid)]);
+    };
+  }
+  if (document.getElementById("btnAlacApprove")) {
+    document.getElementById("btnAlacApprove").onclick = async () => {
+      const approved = d.alac_summary.approved === d.alac_summary.files;
+      await apiPost(`/api/albums/${aid}/special`, { kind: "alac", review_decision: approved ? "pending" : "approved" });
+      toast(approved ? "Reset ALAC→FLAC to pending" : "Approved ALAC→FLAC rewrap");
+      await Promise.all([refreshStats(), selectAlbum(aid)]);
+    };
+  }
+
+  root.querySelectorAll("[data-key-dec]").forEach(btn => {
+    btn.onclick = async () => {
+      await apiPost(`/api/albums/${aid}/bulk-tag-key`, { tag_key: btn.dataset.key, review_decision: btn.dataset.keyDec });
+      toast(`${btn.dataset.keyDec} ${btn.dataset.key}`);
+      await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid, { preserveScroll: true })]);
+    };
+  });
+  root.querySelectorAll("[data-edit-key]").forEach(btn => {
+    btn.onclick = () => {
+      state.editingTrackComposerId = null;
+      state.editingKey = btn.dataset.editKey;
+      renderDetail();
+      document.getElementById("editValInput")?.focus();
+    };
+  });
+  root.querySelectorAll("[data-save-key]").forEach(btn => {
+    btn.onclick = async () => {
+      const val = document.getElementById("editValInput").value;
+      await apiPost(`/api/albums/${aid}/bulk-tag-key`, { tag_key: btn.dataset.saveKey, review_decision: "approved", reviewer_override: val });
+      state.editingKey = null;
+      toast(`Updated & approved ${btn.dataset.saveKey}`);
+      await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid, { preserveScroll: true })]);
+    };
+  });
+  if (document.getElementById("cancelEditBtn")) {
+    document.getElementById("cancelEditBtn").onclick = () => { state.editingKey = null; renderDetail(); };
+  }
+  root.querySelectorAll("[data-tid]").forEach(btn => {
+    btn.onclick = async () => {
+      await apiPost(`/api/tags/${btn.dataset.tid}`, { review_decision: btn.dataset.tdec });
+      toast(`Marked ${btn.dataset.tdec}`);
+      await Promise.all([refreshStats(), selectAlbum(aid, { preserveScroll: true })]);
+    };
+  });
+  root.querySelectorAll("[data-edit-tr-comp]").forEach(btn => {
+    btn.onclick = () => {
+      state.editingKey = null;
+      state.editingTrackComposerId = Number(btn.dataset.editTrComp);
+      const scrollY = document.getElementById("canvas").scrollTop;
+      renderDetail();
+      document.getElementById("canvas").scrollTop = scrollY;
+      const inp = document.getElementById("editTrCompInput");
+      if (inp) {
+        inp.focus();
+        inp.select();
+        inp.onkeydown = ev => {
+          if (ev.key === "Enter") root.querySelector("[data-save-tr-comp]")?.click();
+          else if (ev.key === "Escape") document.getElementById("cancelTrCompBtn")?.click();
+        };
+      }
+    };
+  });
+  root.querySelectorAll("[data-save-tr-comp]").forEach(btn => {
+    btn.onclick = async () => {
+      const fid = Number(btn.dataset.saveTrComp);
+      const val = document.getElementById("editTrCompInput").value;
+      await apiPost(`/api/tracks/${fid}/composer`, { composer: val, review_decision: "approved" });
+      state.editingTrackComposerId = null;
+      toast("Saved track composer");
+      await Promise.all([refreshStats(), loadAlbums(true), selectAlbum(aid, { preserveScroll: true })]);
+    };
+  });
+  if (document.getElementById("cancelTrCompBtn")) {
+    document.getElementById("cancelTrCompBtn").onclick = () => {
+      const scrollY = document.getElementById("canvas").scrollTop;
+      state.editingTrackComposerId = null;
+      renderDetail();
+      document.getElementById("canvas").scrollTop = scrollY;
+    };
+  }
+  if (document.getElementById("btnShowAllTracks")) {
+    document.getElementById("btnShowAllTracks").onclick = () => {
+      const scrollY = document.getElementById("canvas").scrollTop;
+      state.showAllUnchangedTracks = true;
+      renderDetail();
+      document.getElementById("canvas").scrollTop = scrollY;
+    };
+  }
+}
+
+// Wire top controls & keyboard shortcuts
+document.getElementById("phaseSeg").querySelectorAll("button").forEach(btn => {
+  btn.onclick = () => {
+    state.phase = btn.dataset.phase;
+    document.getElementById("phaseSeg").querySelectorAll("button").forEach(b => b.classList.toggle("active", b === btn));
+    loadAlbums(false);
+  };
+});
+document.getElementById("focusSelect").onchange = e => { state.focus = e.target.value; loadAlbums(false); };
+let searchT = null;
+document.getElementById("searchInput").oninput = e => {
+  state.q = e.target.value;
+  clearTimeout(searchT);
+  searchT = setTimeout(() => loadAlbums(false), 180);
+};
+document.getElementById("themeBtn").onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme");
+  const nxt = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", nxt);
+  document.getElementById("themeBtn").textContent = nxt === "dark" ? "Light" : "Dark";
+};
+
+document.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (e.key === "/") { e.preventDefault(); document.getElementById("searchInput").focus(); return; }
+  if (!state.albums.length) return;
+  const idx = state.albums.findIndex(a => a.source_album_id === state.selectedId);
+  if (e.key === "j" && idx < state.albums.length - 1) selectAlbum(state.albums[idx + 1].source_album_id);
+  else if (e.key === "k" && idx > 0) selectAlbum(state.albums[idx - 1].source_album_id);
+  else if (e.key === "a") document.getElementById("btnApproveNext")?.click();
+  else if (e.key === "e") document.getElementById("btnNeedsEdit")?.click();
+  else if (e.key === "x") document.getElementById("btnReject")?.click();
+});
+
+(async function init() {
+  await refreshStats();
+  await loadAlbums(false);
+})();
+</script>
+</body>
+</html>

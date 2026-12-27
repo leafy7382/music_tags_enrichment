@@ -1,0 +1,22 @@
+# Python virtualenvs & caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local SQLite databases, caches, staging outputs, and backups
+*.db
+*.db-wal
+*.db-shm
+*.db.tmp
+backups/
+sandbox_pilot/
+
+# Local environment / secrets
+.env
+.env.*
+
+# OS & editor artifacts
+.DS_Store
+._*
+*.swp
