@@ -201,3 +201,7 @@ Spec-driven organizer for FLAC, DSF, and MP4/M4A supporting `flat_split`, `conso
 | `examples/abcde.conf` | Portable `abcde` CD-ripping config template (MusicBrainz DiscID/AlbumID, `folder.jpg`, verified FLAC) |
 | `_agents/skills/music-enrichment/SKILL.md` | Portable agent skill encoding the workflow router, safety invariants, and verification checklist |
 | `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`) |
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE).
