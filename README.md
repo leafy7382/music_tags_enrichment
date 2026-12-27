@@ -24,21 +24,21 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 8. **Day-2 quarantine ingest** — Rip/download into an unwatched staging directory (`abcde` + `ingest_incoming.py`), closing the pre-import Roon gap via `--with-roon` (existing streaming twins) and a scoped `backfill-roon` second pass after import.
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph RO ["Read-Only Zone (audio files untouched)"]
         direction LR
-        CAT["catalog_music.py"] --> REC["Online APIs + AcoustID + Roon"]
-        REC --> GEM["adjudicate_gemini_decision.py"]
-        GEM --> STG["proposed_enrichment.db"]
-        STG --> UI["review_ui.py"]
+        CAT["Catalog"] --> REC["Reconcile"]
+        REC --> GEM["Gemini Gate"]
+        GEM --> STG["Stage DB"]
+        STG --> UI["Review UI"]
     end
-    UI -->|"approved rows only"| WR
     subgraph WR ["Verified Write Zone"]
         direction LR
-        DRY["--dry-run preflight"] --> BAK["Backups + Ledger"]
-        BAK --> APP["apply_enrichment.py"]
-        APP --> VER["Bit-exact audio check"]
+        DRY["Dry-Run"] --> BAK["Backups + Ledger"]
+        BAK --> APP["Apply"]
+        APP --> VER["Bit-Exact Check"]
     end
+    UI -->|"approved rows only"| DRY
 ```
 
 ---
@@ -48,12 +48,12 @@ flowchart LR
 ### Tagging Conventions
 - **Dates:** `DATE` is the release/reissue date of this edition (unified across discs of a box set); `ORIGINALDATE` is the original recording or first-release year.
 - **Roles & Multi-Value:** Performers go in `ARTIST` / `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; role-tagged credits (`Name (producer)`, `engineer: Name`) split into `PRODUCER`, `ENGINEER`, and `ARRANGER`. Vorbis (FLAC) and ID3v2.4 (DSF) use native multi-value fields while protecting ensembles listed in `audio_io.NEVER_SPLIT` (disable with `--no-split-multivalue`).
-- **Classical Hierarchy:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`).
 - **Hygiene:** NFC Unicode normalization, ISO date cleanup (including swapped `YYYY-DD-MM`), barcode/catalog-number validation, genre normalization, and canonical entity/label names.
+- **Classical Hierarchy:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`):
 
 ```mermaid
 flowchart TD
-    EX["Example: Debussy Preludes / Book I / 8. La fille aux cheveux de lin"]
+    EX["Track: Debussy Preludes / Book I / No. 8"]
     EX --> W["WORK: Preludes, L. 117"]
     W --> R["Roon"]
     W --> A["Apple Music / Picard"]
@@ -122,16 +122,19 @@ All keys are optional. When `acoustid_fingerprints`, `gemini_adjudications`, or 
 Stage one album—or an entire batch of CD rips and digital downloads (mixing FLAC, DSF, ALAC, AAC, `<Artist>/<Album>/`, `<Album>/`, and `<Boxset>/CD01/` layouts)—outside the watched music directory so reconciliation, review, and tagging finish before Roon sees the files.
 
 ```mermaid
-flowchart LR
-    CD["CD Rip (abcde)"] --> INC["staging folder (unwatched)"]
-    DL["Digital Download"] --> INC
-    INC --> STG["stage + review + apply"]
-    STG --> GATE{"Album approved?"}
-    GATE -->|"No (held back)"| INC
-    GATE -->|"Yes (--approved-only)"| PRO["promote (flac -t + atomic mv)"]
-    PRO --> LIB["music_dir (watched by Roon)"]
-    LIB -.->|"Optional Pass 2: complex classical"| BF["backfill-roon + review"]
-    BF -.->|"stop roonserver, apply, start"| LIB
+flowchart TD
+    subgraph STAGING ["Unwatched Staging Folder"]
+        direction LR
+        IN["CD Rip / Download"] --> PIPE["stage, review, apply"]
+        PIPE --> GATE{"Approved?"}
+        GATE -->|"No: hold back"| PIPE
+    end
+    subgraph LIBRARY ["Watched Music Library"]
+        direction LR
+        LIB["Roon Imports"] -.->|"Optional Pass 2: classical"| BF["backfill-roon + review"]
+        BF -.->|"stop roonserver, apply, start"| LIB
+    end
+    GATE -->|"Yes: promote (flac -t + atomic mv)"| LIB
 ```
 
 1. **Acquire into the staging folder (`<music_dir>_incoming`):**
