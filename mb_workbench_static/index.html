@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MB Workbench (Alpha)</title>
+<style>
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --subtle: #f0f0ec;
+  --border: #e4e4df;
+  --border-strong: #d0d0c8;
+  --text: #18181b;
+  --text-2: #52525b;
+  --text-3: #8c8c96;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --ok: #15803d;
+  --ok-soft: #f0fdf4;
+  --warn: #a16207;
+  --warn-soft: #fefce8;
+  --del: #b91c1c;
+  --del-soft: #fef2f2;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+[data-theme="dark"] {
+  --bg: #111214;
+  --surface: #18191c;
+  --subtle: #202226;
+  --border: #2a2d33;
+  --border-strong: #3a3e47;
+  --text: #ededef;
+  --text-2: #a0a3ad;
+  --text-3: #6c707c;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.12);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.10);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.10);
+  --del: #f87171;
+  --del-soft: rgba(248, 113, 113, 0.10);
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 13.5px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.topbar {
+  height: 52px; padding: 0 18px; background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.title-mark { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; white-space: nowrap; }
+.ro-note { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.ro-note::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: middle; }
+
+.seg { display: inline-flex; background: var(--subtle); padding: 3px; border-radius: 7px; gap: 2px; }
+.seg button {
+  border: none; background: transparent; padding: 4px 10px; border-radius: 5px;
+  font-size: 12.5px; font-weight: 500; color: var(--text-2); cursor: pointer; white-space: nowrap;
+}
+.seg button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+
+.topbar-right { display: flex; align-items: center; gap: 8px; }
+.btn {
+  height: 31px; padding: 0 11px; border-radius: 6px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-size: 12.5px; font-weight: 500;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.btn:hover { background: var(--subtle); }
+.btn.primary { background: var(--text); color: var(--surface); border-color: var(--text); }
+.btn.primary:hover { opacity: 0.88; }
+.btn.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.accent:hover { opacity: 0.9; }
+.btn.sm { height: 25px; padding: 0 8px; font-size: 11.5px; }
+.btn.danger { color: var(--del); border-color: var(--del); background: var(--del-soft); }
+
+.workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.rail {
+  width: 340px; min-width: 280px; border-right: 1px solid var(--border);
+  background: var(--surface); display: flex; flex-direction: column;
+}
+.rail-controls { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.rail-list { flex: 1; overflow-y: auto; }
+.rail-item {
+  padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+}
+.rail-item:hover { background: var(--subtle); }
+.rail-item.selected { background: var(--accent-soft); }
+.rail-item-title { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-item-sub { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+
+.canvas { flex: 1; overflow-y: auto; background: var(--bg); }
+.canvas-inner { max-width: 1040px; margin: 0 auto; padding: 20px 28px 80px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;
+}
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.card-title { font-weight: 600; font-size: 14px; }
+.card-sub { font-size: 12px; color: var(--text-3); }
+
+.input, .select, .textarea {
+  width: 100%; height: 32px; padding: 0 9px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); font-size: 12.5px;
+}
+.textarea { height: auto; padding: 8px 9px; min-height: 68px; resize: vertical; }
+.input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.grid-4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; }
+.field label { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 3px; font-weight: 500; }
+
+.row { display: flex; align-items: center; gap: 8px; }
+.row-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spacer { flex: 1; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600;
+  background: var(--subtle); color: var(--text-2); white-space: nowrap;
+}
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.del { background: var(--del-soft); color: var(--del); }
+.badge.accent { background: var(--accent-soft); color: var(--accent); }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th { text-align: left; font-size: 11.5px; color: var(--text-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+
+.banner {
+  padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 12.5px;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.banner.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.banner.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+.banner.del { background: var(--del-soft); border-color: var(--del); color: var(--del); }
+
+.picker-results {
+  margin-top: 6px; border: 1px solid var(--border); border-radius: 6px;
+  max-height: 220px; overflow-y: auto; background: var(--surface);
+}
+.picker-row {
+  padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.picker-row:hover { background: var(--accent-soft); }
+.picker-row:last-child { border-bottom: none; }
+
+.tree-node {
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+  margin-bottom: 12px; background: var(--bg);
+}
+.part-row {
+  display: grid; grid-template-columns: 36px 1fr 220px 110px 92px;
+  gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border);
+}
+.part-row:last-child { border-bottom: none; }
+
+.toast {
+  position: fixed; right: 20px; bottom: 20px; z-index: 9999;
+  padding: 10px 14px; border-radius: 8px; background: var(--text); color: var(--surface);
+  font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none;
+}
+.hidden { display: none !important; }
+pre.code {
+  background: var(--subtle); padding: 10px 12px; border-radius: 6px;
+  overflow: auto; font-family: var(--mono); font-size: 11.5px; max-height: 260px; margin: 8px 0 0;
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="topbar-left">
+      <div class="title-mark">MB Workbench <span class="badge warn" style="margin-left:4px;">Alpha</span></div>
+      <div class="ro-note">Audio files read-only</div>
+      <div class="seg" id="main-tabs">
+        <button data-tab="release" class="active">Release &amp; Labels</button>
+        <button data-tab="workpart">Work:Part Editor</button>
+        <button data-tab="inspector">MB Inspector</button>
+        <button data-tab="directapi">Direct API (OAuth)</button>
+        <button data-tab="bridge">Userscript Bridge <span id="nav-job-count" class="badge accent" style="margin-left:4px;">0</span></button>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="btn sm" id="btn-save-draft">Save Draft</button>
+      <a class="btn sm" href="/mb_workbench.user.js" target="_blank">Install Userscript</a>
+      <button class="btn sm" id="btn-theme">Dark</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- Left Rail: Local Catalog / Folder Loader / Live MB Search -->
+    <aside class="rail">
+      <div class="rail-controls">
+        <div class="seg" id="rail-mode" style="width:100%;">
+          <button data-rmode="catalog" class="active" style="flex:1;">Local Library</button>
+          <button data-rmode="mb" style="flex:1;">Search MB</button>
+          <button data-rmode="drafts" style="flex:1;">Drafts</button>
+        </div>
+
+        <div id="rail-catalog-controls">
+          <div class="row" style="margin-bottom:6px;">
+            <input class="input" id="cat-search" placeholder="Filter local albums, composer, cat#…" />
+            <label style="font-size:11.5px;white-space:nowrap;display:flex;align-items:center;gap:4px;">
+              <input type="checkbox" id="cat-classical" /> Classical
+            </label>
+          </div>
+          <div class="row">
+            <input class="input" id="folder-path" placeholder="Or load folder path (e.g. /mnt/.../_incoming/…)" />
+            <button class="btn sm" id="btn-load-folder">Load</button>
+          </div>
+        </div>
+
+        <div id="rail-mb-controls" class="hidden">
+          <div class="row" style="margin-bottom:6px;">
+            <select class="select" id="mb-search-type" style="width:105px;">
+              <option value="release">Release</option>
+              <option value="work">Work</option>
+              <option value="label">Label</option>
+              <option value="artist">Artist</option>
+              <option value="place">Place</option>
+            </select>
+            <input class="input" id="mb-search-q" placeholder="Query or paste MBID / URL…" />
+            <button class="btn sm primary" id="btn-mb-search">Go</button>
+          </div>
+          <div class="row">
+            <input class="input" id="mb-search-composer" placeholder="Optional composer filter (for Work search)" />
+          </div>
+        </div>
+
+        <div id="rail-drafts-controls" class="hidden">
+          <button class="btn sm" id="btn-refresh-drafts" style="width:100%;">Refresh Saved Drafts</button>
+        </div>
+      </div>
+
+      <div class="rail-list" id="rail-list">
+        <div style="padding:20px;color:var(--text-3);text-align:center;">Loading catalog…</div>
+      </div>
+    </aside>
+
+    <!-- Right Main Workspace -->
+    <main class="canvas">
+      <div class="canvas-inner">
+
+        <!-- TAB 1: RELEASE & LABELS -->
+        <section id="tab-release">
+          <div id="preflight-banner"></div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Release Metadata</div>
+                <div class="card-sub" id="draft-source-label">Select a local album, load a folder, or open a MusicBrainz release on the left.</div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn accent" id="btn-seed-release">Seed New Release (POST /release/add) ↗</button>
+                <button class="btn primary" id="btn-stage-release-edit">Stage Edit on Existing Release (Userscript) ↗</button>
+                <button class="btn hidden" id="btn-attach-discid">Attach DiscID ↗</button>
+              </div>
+            </div>
+
+            <div class="grid-3" style="margin-bottom:10px;">
+              <div class="field">
+                <label>Release Title</label>
+                <input class="input" id="rel-title" />
+              </div>
+              <div class="field">
+                <label>Existing Release MBID (blank = New Release)</label>
+                <input class="input mono" id="rel-mbid" placeholder="Optional 36-char MBID" />
+              </div>
+              <div class="field">
+                <label>Release Group MBID (optional)</label>
+                <input class="input mono" id="rel-rg-mbid" placeholder="Attach to existing Release Group" />
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:10px;">
+              <div class="field">
+                <label>Release Date (YYYY-MM-DD)</label>
+                <input class="input" id="rel-date" placeholder="2024-05-01" />
+              </div>
+              <div class="field">
+                <label>Country (ISO-2, e.g. DE, US, JP, XW)</label>
+                <input class="input" id="rel-country" placeholder="XW" />
+              </div>
+              <div class="field">
+                <label>Status</label>
+                <select class="select" id="rel-status">
+                  <option>Official</option><option>Promotion</option><option>Bootleg</option>
+                  <option>Pseudo-Release</option><option>Withdrawn</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Primary Type</label>
+                <select class="select" id="rel-type">
+                  <option>Album</option><option>Single</option><option>EP</option><option>Other</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="field">
+                <label>Barcode (EAN/UPC)</label>
+                <input class="input mono" id="rel-barcode" placeholder="0028948674050" />
+              </div>
+              <div class="field" style="display:flex;align-items:flex-end;padding-bottom:6px;">
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input type="checkbox" id="rel-no-barcode" /> Explicitly no barcode (<code>none</code>)
+                </label>
+              </div>
+              <div class="field">
+                <label>Language (ISO 639-3)</label>
+                <input class="input mono" id="rel-lang" value="eng" />
+              </div>
+              <div class="field">
+                <label>Script (ISO 15924)</label>
+                <input class="input mono" id="rel-script" value="Latn" />
+              </div>
+            </div>
+          </div>
+
+          <!-- BLOCKER FIX 1: LABEL MBID RESOLVER -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Labels &amp; Catalog Numbers (MBID Resolver)</div>
+                <div class="card-sub">Binds exact Label MBIDs upfront to avoid stalled autocomplete lookups on MusicBrainz.</div>
+              </div>
+              <div class="row">
+                <button class="btn sm" id="btn-add-label-row">+ Add Label</button>
+                <button class="btn sm" id="btn-use-no-label">Use [no label]</button>
+              </div>
+            </div>
+            <div id="labels-container"></div>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+              <div class="row">
+                <input class="input" id="label-lookup-q" placeholder="Search MusicBrainz Labels (e.g. Deutsche Grammophon, Decca, BIS, LC-00173, or paste MBID)…" />
+                <button class="btn sm primary" id="btn-label-search">Search MB Labels</button>
+                <select class="select" id="cached-labels-select" style="width:220px;">
+                  <option value="">Saved Labels Cache…</option>
+                </select>
+              </div>
+              <div id="label-search-results"></div>
+            </div>
+          </div>
+
+          <!-- ARTIST CREDITS RESOLVER -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Release Artist Credits</div>
+                <div class="card-sub">Bind exact Artist MBIDs so MusicBrainz loads credits without fuzzy-search ambiguity.</div>
+              </div>
+              <button class="btn sm" id="btn-add-ac-row">+ Add Artist</button>
+            </div>
+            <div id="ac-container"></div>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+              <div class="row">
+                <input class="input" id="artist-lookup-q" placeholder="Search MusicBrainz Artist to bind to Artist Credit #1…" />
+                <button class="btn sm primary" id="btn-artist-search">Search MB Artists</button>
+              </div>
+              <div id="artist-search-results"></div>
+            </div>
+          </div>
+
+          <!-- BLOCKER FIX 2: CAPITALIZATION & TRACKLIST PRE-FLIGHT -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Tracklist &amp; Capitalization</div>
+                <div class="card-sub">Formats and lints titles locally (Classical CSG, MB English Title Case, Sentence) without using MusicBrainz's Guess Case.</div>
+              </div>
+              <div class="row-wrap">
+                <select class="select" id="fmt-mode" style="width:185px;">
+                  <option value="classical_csg">MB Classical (CSG)</option>
+                  <option value="english_title">MB English Title Case</option>
+                  <option value="sentence">Sentence Case (IT/FR/ES/RU)</option>
+                  <option value="german">German (Preserve Cap Nouns)</option>
+                  <option value="preserve">Preserve As-Is</option>
+                </select>
+                <button class="btn sm" id="btn-lint-preview">Preview &amp; Lint</button>
+                <button class="btn sm primary" id="btn-apply-format">Apply Formatted Titles</button>
+                <button class="btn sm" id="btn-check-rec-safety">Check Recording Safety</button>
+              </div>
+            </div>
+            <div id="tracklist-container"></div>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <label>Edit Note (attached to Release Seed or Userscript Edit)</label>
+              <textarea class="textarea" id="rel-edit-note" rows="2"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: CLASSICAL WORK:PART EDITOR -->
+        <section id="tab-workpart" class="hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Classical Work:Part Tree &amp; Release Relationships Editor</div>
+                <div class="card-sub">
+                  1) Match existing composer works to avoid duplicates → 2) Create missing Parent &amp; ordered Part works via guided queue → 3) Link &amp; order parts (`281`) → 4) Stage all Recording→Work &amp; performer/conductor/venue relationships in one shot.
+                </div>
+              </div>
+              <div class="row">
+                <button class="btn sm" id="btn-reextract-works">Re-extract from Tracks</button>
+                <button class="btn sm primary" id="btn-add-work-tree">+ Add Work Tree</button>
+              </div>
+            </div>
+            <div id="work-trees-container"></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: MB INSPECTOR -->
+        <section id="tab-inspector" class="hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">MusicBrainz Fast Inspector (WS/2 Cached)</div>
+                <div class="card-sub">Inspect any Release or recursive Work:Part tree without fighting MB's slow web UI.</div>
+              </div>
+              <div class="row">
+                <select class="select" id="insp-kind" style="width:105px;">
+                  <option value="release">Release</option>
+                  <option value="work">Work Tree</option>
+                </select>
+                <input class="input mono" id="insp-mbid" placeholder="Paste MBID or musicbrainz.org URL…" style="width:320px;" />
+                <label style="font-size:11.5px;display:flex;align-items:center;gap:4px;">
+                  <input type="checkbox" id="insp-live" /> Live
+                </label>
+                <button class="btn sm primary" id="btn-insp-go">Inspect</button>
+              </div>
+            </div>
+            <div id="inspector-output" style="color:var(--text-3);">Paste a Release or Work MBID (or click a search hit in the left rail) to inspect.</div>
+          </div>
+        </section>
+
+        <!-- TAB 4: DIRECT API (OAUTH2 ISRCs & BARCODES) -->
+        <section id="tab-directapi" class="hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Official WS/2 OAuth2 Setup (Headless ISRC &amp; Barcode Writes)</div>
+                <div class="card-sub">Register a MusicBrainz OAuth2 application once at <a href="https://musicbrainz.org/account/applications" target="_blank">musicbrainz.org/account/applications</a> (Redirect URI: <code>urn:ietf:wg:oauth:2.0:oob</code>).</div>
+              </div>
+              <span id="oauth-badge" class="badge">Not configured</span>
+            </div>
+            <div class="grid-3" style="margin-bottom:8px;">
+              <div class="field"><label>OAuth Client ID</label><input class="input mono" id="oauth-cid" /></div>
+              <div class="field"><label>OAuth Client Secret</label><input class="input mono" id="oauth-csec" type="password" /></div>
+              <div class="field"><label>Authorization Code (after approving URL)</label><input class="input mono" id="oauth-code" /></div>
+            </div>
+            <div class="row-wrap">
+              <button class="btn sm" id="btn-oauth-url">1. Open MusicBrainz Authorize URL ↗</button>
+              <button class="btn sm primary" id="btn-oauth-exchange">2. Save OAuth Token</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Direct ISRC &amp; Barcode Submission (from Active Draft)</div>
+                <div class="card-sub">Always preview XML dry-run before submitting.</div>
+              </div>
+              <button class="btn sm" id="btn-populate-direct">Populate from Current Draft</button>
+            </div>
+            <div class="grid-2">
+              <div>
+                <label style="font-size:12px;font-weight:600;">ISRCs JSON (<code>{"recording_mbid": ["ISRC"]}</code>)</label>
+                <textarea class="textarea mono" id="direct-isrcs" rows="6">{}</textarea>
+                <div class="row" style="margin-top:8px;">
+                  <button class="btn sm" id="btn-isrc-dry">Dry-Run XML</button>
+                  <button class="btn sm accent" id="btn-isrc-exec">Submit ISRCs to MB</button>
+                </div>
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:600;">Barcodes JSON (<code>{"release_mbid": "00289..."}</code>)</label>
+                <textarea class="textarea mono" id="direct-barcodes" rows="6">{}</textarea>
+                <div class="row" style="margin-top:8px;">
+                  <button class="btn sm" id="btn-bc-dry">Dry-Run XML</button>
+                  <button class="btn sm accent" id="btn-bc-exec">Submit Barcodes to MB</button>
+                </div>
+              </div>
+            </div>
+            <pre class="code hidden" id="direct-api-out"></pre>
+          </div>
+        </section>
+
+        <!-- TAB 5: USERSCRIPT BRIDGE & QUEUE -->
+        <section id="tab-bridge" class="hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Tampermonkey / Violentmonkey Companion Setup</div>
+                <div class="card-sub">Runs inside your everyday logged-in MusicBrainz browser. Stages edits &amp; captures newly created MBIDs automatically, stopping before <strong>Enter Edit</strong> for human confirmation.</div>
+              </div>
+              <a class="btn accent" href="/mb_workbench.user.js" target="_blank">Install mb_workbench.user.js ↗</a>
+            </div>
+            <ol style="margin:0;padding-left:18px;font-size:12.5px;color:var(--text-2);">
+              <li>Install <strong>Violentmonkey</strong> or <strong>Tampermonkey</strong> in your browser.</li>
+              <li>Click <strong>Install mb_workbench.user.js</strong> above (opens the live userscript pre-wired to this localhost port).</li>
+              <li>Queue a Release Edit, Work:Part Queue, Part Linking job, or Release Relationships job from the tabs above and click the launch button — a compact floating HUD appears in the bottom-right corner of MusicBrainz.</li>
+            </ol>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Queued Bridge Jobs</div>
+              <button class="btn sm" id="btn-refresh-jobs">Refresh</button>
+            </div>
+            <div id="bridge-jobs-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div class="card-title">Recent Captured MBIDs</div></div>
+            <div id="bridge-captures-list"></div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const NO_LABEL_MBID = "157afde4-4bf5-4039-8ad2-5a15acc85176";
+let state = {
+  draft: null,
+  lintMap: {},       // "disc:pos" -> FormattedTitleResult
+  recSafetyMap: {},  // recording_mbid -> safety info
+  cachedLabels: [],
+  railMode: "catalog",
+  activeTab: "release",
+  activeLabelTargetIdx: 0,
+};
+
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function fmtMs(ms) {
+  if (!ms) return "";
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---------------- Tabs & Theme ----------------
+$("main-tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-tab]");
+  if (!btn) return;
+  const tab = btn.dataset.tab;
+  state.activeTab = tab;
+  document.querySelectorAll("#main-tabs button").forEach((b) => b.classList.toggle("active", b === btn));
+  ["release", "workpart", "inspector", "directapi", "bridge"].forEach((t) => {
+    $(`tab-${t}`).classList.toggle("hidden", t !== tab);
+  });
+  if (tab === "bridge") refreshBridgeJobs();
+  if (tab === "directapi") refreshOAuthStatus();
+});
+
+$("btn-theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme === "dark";
+  root.dataset.theme = dark ? "light" : "dark";
+  $("btn-theme").textContent = dark ? "Dark" : "Light";
+});
+
+// ---------------- Rail Navigation ----------------
+$("rail-mode").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-rmode]");
+  if (!btn) return;
+  state.railMode = btn.dataset.rmode;
+  document.querySelectorAll("#rail-mode button").forEach((b) => b.classList.toggle("active", b === btn));
+  $("rail-catalog-controls").classList.toggle("hidden", state.railMode !== "catalog");
+  $("rail-mb-controls").classList.toggle("hidden", state.railMode !== "mb");
+  $("rail-drafts-controls").classList.toggle("hidden", state.railMode !== "drafts");
+  if (state.railMode === "catalog") loadCatalogList();
+  else if (state.railMode === "drafts") loadDraftsList();
+  else $("rail-list").innerHTML = `<div style="padding:18px;color:var(--text-3);">Enter a query above to search MusicBrainz WS/2.</div>`;
+});
+
+let _catDebounce;
+$("cat-search").addEventListener("input", () => {
+  clearTimeout(_catDebounce);
+  _catDebounce = setTimeout(loadCatalogList, 200);
+});
+$("cat-classical").addEventListener("change", loadCatalogList);
+
+async function loadCatalogList() {
+  try {
+    const q = encodeURIComponent($("cat-search").value.trim());
+    const cl = $("cat-classical").checked ? "1" : "0";
+    const { albums } = await api(`/api/catalog/albums?q=${q}&classical=${cl}&limit=150`);
+    const list = $("rail-list");
+    if (!albums.length) {
+      list.innerHTML = `<div style="padding:18px;color:var(--text-3);">No matching local albums.</div>`;
+      return;
+    }
+    list.innerHTML = albums.map((a) => `
+      <div class="rail-item" data-album-id="${a.album_id}">
+        <div class="rail-item-title">${esc(a.title)}</div>
+        <div class="rail-item-sub">${esc(a.album_artist || a.composer || "")} ${a.label ? "· " + esc(a.label) : ""} ${a.mb_release_id ? "· MB✓" : ""}</div>
+      </div>
+    `).join("");
+    list.querySelectorAll("[data-album-id]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        list.querySelectorAll(".rail-item").forEach((r) => r.classList.remove("selected"));
+        el.classList.add("selected");
+        try {
+          const { draft } = await api(`/api/catalog/album/${el.dataset.albumId}`);
+          setDraft(draft);
+          toast(`Loaded album #${el.dataset.albumId}`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  } catch (err) {
+    $("rail-list").innerHTML = `<div style="padding:18px;color:var(--del);">${esc(err.message)}</div>`;
+  }
+}
+
+$("btn-load-folder").addEventListener("click", async () => {
+  const path = $("folder-path").value.trim();
+  if (!path) return;
+  try {
+    const { draft } = await api("/api/local/folder", { method: "POST", body: { path } });
+    setDraft(draft);
+    toast(`Loaded folder: ${draft.title}`);
+  } catch (err) { toast(err.message); }
+});
+
+async function runMbRailSearch() {
+  const type = $("mb-search-type").value;
+  const q = $("mb-search-q").value.trim();
+  const comp = $("mb-search-composer").value.trim();
+  if (!q) return;
+  $("rail-list").innerHTML = `<div style="padding:18px;color:var(--text-3);">Searching MusicBrainz…</div>`;
+  try {
+    const url = `/api/mb/search?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q)}&composer=${encodeURIComponent(comp)}`;
+    const { items } = await api(url);
+    if (!items.length) {
+      $("rail-list").innerHTML = `<div style="padding:18px;color:var(--text-3);">No results.</div>`;
+      return;
+    }
+    $("rail-list").innerHTML = items.map((it) => `
+      <div class="rail-item" data-mb-type="${esc(type)}" data-mbid="${esc(it.mbid)}">
+        <div class="rail-item-title">${esc(it.title || it.name)}</div>
+        <div class="rail-item-sub">${esc(it.artist_credit || it.label_code || it.type || "")} ${it.date ? "· " + esc(it.date) : ""} ${it.disambiguation ? "· " + esc(it.disambiguation) : ""}</div>
+      </div>
+    `).join("");
+    $("rail-list").querySelectorAll("[data-mbid]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const t = el.dataset.mbType;
+        const id = el.dataset.mbid;
+        if (t === "release") {
+          await loadMbRelease(id);
+        } else if (t === "work") {
+          $("insp-kind").value = "work";
+          $("insp-mbid").value = id;
+          switchTab("inspector");
+          await runInspector();
+        } else if (t === "label") {
+          const hit = items.find((x) => x.mbid === id);
+          if (hit) await bindLabelToDraft(state.activeLabelTargetIdx, hit);
+        } else {
+          navigator.clipboard?.writeText(id);
+          toast(`Copied ${t} MBID: ${id}`);
+        }
+      });
+    });
+  } catch (err) {
+    $("rail-list").innerHTML = `<div style="padding:18px;color:var(--del);">${esc(err.message)}</div>`;
+  }
+}
+$("btn-mb-search").addEventListener("click", runMbRailSearch);
+$("mb-search-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runMbRailSearch(); });
+
+async function loadDraftsList() {
+  try {
+    const { drafts } = await api("/api/drafts");
+    if (!drafts.length) {
+      $("rail-list").innerHTML = `<div style="padding:18px;color:var(--text-3);">No saved drafts yet.</div>`;
+      return;
+    }
+    $("rail-list").innerHTML = drafts.map((d) => `
+      <div class="rail-item" data-draft-id="${esc(d.draft_id)}">
+        <div class="rail-item-title">${esc(d.title)}</div>
+        <div class="rail-item-sub">${esc(d.source_ref || d.draft_id)} · ${esc((d.updated_at || "").slice(0, 16))}</div>
+      </div>
+    `).join("");
+    $("rail-list").querySelectorAll("[data-draft-id]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const { draft } = await api(`/api/drafts/${el.dataset.draftId}`);
+        setDraft(draft);
+        toast(`Loaded saved draft ${draft.draft_id}`);
+      });
+    });
+  } catch (err) { toast(err.message); }
+}
+$("btn-refresh-drafts").addEventListener("click", loadDraftsList);
+
+function switchTab(tab) {
+  document.querySelector(`#main-tabs button[data-tab="${tab}"]`)?.click();
+}
+
+async function loadMbRelease(mbid) {
+  try {
+    toast("Fetching full MB release…");
+    const { release, draft } = await api(`/api/mb/release/${encodeURIComponent(mbid)}`);
+    setDraft(draft);
+    renderReleaseInspector(release);
+    toast(`Loaded MB release: ${release.title}`);
+  } catch (err) { toast(err.message); }
+}
+
+// ---------------- Draft Binding & Rendering ----------------
+function setDraft(draft) {
+  state.draft = draft;
+  state.lintMap = {};
+  state.recSafetyMap = {};
+  renderDraft();
+  renderWorkTrees();
+}
+
+function syncDraftFromInputs() {
+  if (!state.draft) return;
+  const d = state.draft;
+  d.title = $("rel-title").value.trim();
+  d.mb_release_id = $("rel-mbid").value.trim();
+  d.release_group_mbid = $("rel-rg-mbid").value.trim();
+  d.date = $("rel-date").value.trim();
+  d.country = $("rel-country").value.trim().toUpperCase();
+  d.status = $("rel-status").value;
+  d.primary_type = $("rel-type").value;
+  d.barcode = $("rel-barcode").value.trim();
+  d.no_barcode = $("rel-no-barcode").checked;
+  d.language = $("rel-lang").value.trim();
+  d.script = $("rel-script").value.trim();
+  d.edit_note = $("rel-edit-note").value;
+}
+
+function renderDraft() {
+  const d = state.draft;
+  if (!d) return;
+  $("draft-source-label").textContent = `Source: ${d.source_ref || d.source || "manual"} ${d.draft_id ? "· Draft " + d.draft_id : ""}`;
+  $("rel-title").value = d.title || "";
+  $("rel-mbid").value = d.mb_release_id || "";
+  $("rel-rg-mbid").value = d.release_group_mbid || "";
+  $("rel-date").value = d.date || "";
+  $("rel-country").value = d.country || "";
+  $("rel-status").value = d.status || "Official";
+  $("rel-type").value = d.primary_type || "Album";
+  $("rel-barcode").value = d.barcode || "";
+  $("rel-no-barcode").checked = Boolean(d.no_barcode);
+  $("rel-lang").value = d.language || "eng";
+  $("rel-script").value = d.script || "Latn";
+  $("rel-edit-note").value = d.edit_note || "";
+
+  $("btn-attach-discid").classList.toggle("hidden", !(d.discids && d.discids.length));
+  renderPreflightBanner();
+  renderLabels();
+  renderArtistCredits();
+  renderTracklist();
+}
+
+function renderPreflightBanner() {
+  const d = state.draft;
+  if (!d) { $("preflight-banner").innerHTML = ""; return; }
+  const issues = [];
+  (d.labels || []).forEach((lb, i) => {
+    if ((lb.name || lb.catalog_number) && !lb.mbid) {
+      issues.push(`Label #${i + 1} ("${lb.name || "blank"}") has no bound Label MBID — resolve below so MB doesn't get stuck!`);
+    }
+  });
+  let capsBlockers = 0;
+  Object.values(state.lintMap).forEach((r) => {
+    if ((r.issues || []).some((x) => x.severity === "blocker")) capsBlockers++;
+  });
+  if (capsBlockers > 0) issues.push(`${capsBlockers} track title capitalization blocker(s) detected — click "Apply Formatted Titles".`);
+
+  if (!issues.length) {
+    $("preflight-banner").innerHTML = `<div class="banner ok">Pre-flight clear: all labels have bound MBIDs and no track blockers detected.</div>`;
+  } else {
+    $("preflight-banner").innerHTML = `<div class="banner warn"><strong>Pre-flight blockers (${issues.length}):</strong><br/>• ${issues.map(esc).join("<br/>• ")}</div>`;
+  }
+}
+
+// ---------------- Labels Resolver ----------------
+function renderLabels() {
+  const d = state.draft;
+  const cont = $("labels-container");
+  if (!d) { cont.innerHTML = ""; return; }
+  const labels = d.labels || [];
+  if (!labels.length) {
+    cont.innerHTML = `<div style="color:var(--text-3);font-size:12px;">No labels added yet. Click "+ Add Label" or "Use [no label]".</div>`;
+    return;
+  }
+  cont.innerHTML = labels.map((lb, idx) => `
+    <div class="row" style="margin-bottom:8px;">
+      <span class="badge ${lb.mbid ? "ok" : "del"}">${lb.mbid ? "MBID BOUND" : "UNCONFIRMED"}</span>
+      <input class="input" data-lb-idx="${idx}" data-lb-field="name" value="${esc(lb.name || "")}" placeholder="Label name" style="flex:1.2;" />
+      <input class="input mono" data-lb-idx="${idx}" data-lb-field="mbid" value="${esc(lb.mbid || "")}" placeholder="Label MBID" style="flex:1.4;" />
+      <input class="input mono" data-lb-idx="${idx}" data-lb-field="catalog_number" value="${esc(lb.catalog_number || "")}" placeholder="Cat#" style="width:140px;" />
+      <button class="btn sm" data-lb-search="${idx}">Find</button>
+      <button class="btn sm" data-lb-create="${idx}" title="Create missing label on MB & auto-capture MBID">New ↗</button>
+      <button class="btn sm danger" data-lb-del="${idx}">×</button>
+    </div>
+  `).join("");
+
+  cont.querySelectorAll("input[data-lb-idx]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const i = Number(inp.dataset.lbIdx);
+      d.labels[i][inp.dataset.lbField] = inp.value;
+      renderPreflightBanner();
+    });
+  });
+  cont.querySelectorAll("button[data-lb-search]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.activeLabelTargetIdx = Number(b.dataset.lbSearch);
+      $("label-lookup-q").value = d.labels[state.activeLabelTargetIdx]?.name || "";
+      runLabelLookup();
+    });
+  });
+  cont.querySelectorAll("button[data-lb-create]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const i = Number(b.dataset.lbCreate);
+      const name = (d.labels[i]?.name || "").trim();
+      if (!name) return toast("Enter the new label name first.");
+      syncDraftFromInputs();
+      const saved = await api("/api/drafts", { method: "POST", body: { draft: d } });
+      d.draft_id = saved.draft.draft_id;
+      const res = await api("/api/bridge/jobs/label-create", {
+        method: "POST",
+        body: { draft_id: d.draft_id, label_name: name, label_index: i },
+      });
+      window.open(res.open_url, "_blank");
+      toast("Queued Label capture job & opened MB /label/create");
+      refreshStatus();
+    });
+  });
+  cont.querySelectorAll("button[data-lb-del]").forEach((b) => {
+    b.addEventListener("click", () => {
+      d.labels.splice(Number(b.dataset.lbDel), 1);
+      renderLabels();
+      renderPreflightBanner();
+    });
+  });
+}
+
+async function bindLabelToDraft(idx, lbObj) {
+  if (!state.draft) return;
+  if (!state.draft.labels) state.draft.labels = [];
+  while (state.draft.labels.length <= idx) state.draft.labels.push({ mbid: null, name: "", catalog_number: "" });
+  const prevAlias = state.draft.labels[idx].name;
+  state.draft.labels[idx].mbid = lbObj.mbid;
+  state.draft.labels[idx].name = lbObj.name;
+  await api("/api/entities/remember", {
+    method: "POST",
+    body: {
+      kind: "label",
+      name: lbObj.name,
+      mbid: lbObj.mbid,
+      alias: prevAlias || lbObj.name,
+      meta: { label_code: lbObj.label_code, country: lbObj.country, type: lbObj.type, disambiguation: lbObj.disambiguation },
+    },
+  });
+  await refreshCachedLabels();
+  renderLabels();
+  renderPreflightBanner();
+  $("label-search-results").innerHTML = "";
+  toast(`Bound & cached label: ${lbObj.name}`);
+}
+
+async function runLabelLookup() {
+  const q = $("label-lookup-q").value.trim();
+  if (!q) return;
+  $("label-search-results").innerHTML = `<div style="padding:8px;color:var(--text-3);">Searching MusicBrainz labels…</div>`;
+  try {
+    const { items } = await api(`/api/mb/search?type=label&q=${encodeURIComponent(q)}&limit=10`);
+    if (!items.length) {
+      $("label-search-results").innerHTML = `<div style="padding:8px;color:var(--warn);">No labels found for "${esc(q)}". Use "New ↗" above to create and capture it.</div>`;
+      return;
+    }
+    $("label-search-results").innerHTML = `<div class="picker-results">` + items.map((lb, idx) => `
+      <div class="picker-row" data-pick-lb="${idx}">
+        <div>
+          <strong>${esc(lb.name)}</strong>
+          ${lb.label_code ? `<span class="badge">${esc(lb.label_code)}</span>` : ""}
+          ${lb.country ? `<span class="badge">${esc(lb.country)}</span>` : ""}
+          ${lb.type ? `<span class="badge">${esc(lb.type)}</span>` : ""}
+          <div style="font-size:11px;color:var(--text-3);">${esc(lb.disambiguation || "")} · <span class="mono">${esc(lb.mbid)}</span></div>
+        </div>
+        <button class="btn sm primary">Bind</button>
+      </div>
+    `).join("") + `</div>`;
+    $("label-search-results").querySelectorAll("[data-pick-lb]").forEach((row) => {
+      row.addEventListener("click", () => bindLabelToDraft(state.activeLabelTargetIdx, items[Number(row.dataset.pickLb)]));
+    });
+  } catch (err) {
+    $("label-search-results").innerHTML = `<div style="padding:8px;color:var(--del);">${esc(err.message)}</div>`;
+  }
+}
+
+$("btn-label-search").addEventListener("click", runLabelLookup);
+$("label-lookup-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runLabelLookup(); });
+$("btn-add-label-row").addEventListener("click", () => {
+  if (!state.draft) return;
+  state.draft.labels = state.draft.labels || [];
+  state.draft.labels.push({ mbid: null, name: "", catalog_number: "" });
+  state.activeLabelTargetIdx = state.draft.labels.length - 1;
+  renderLabels();
+});
+$("btn-use-no-label").addEventListener("click", () => {
+  bindLabelToDraft(0, { mbid: NO_LABEL_MBID, name: "[no label]", disambiguation: "Special purpose" });
+});
+$("cached-labels-select").addEventListener("change", () => {
+  const mbid = $("cached-labels-select").value;
+  const hit = state.cachedLabels.find((x) => x.mbid === mbid);
+  if (hit) bindLabelToDraft(state.activeLabelTargetIdx, hit);
+  $("cached-labels-select").value = "";
+});
+
+async function refreshCachedLabels() {
+  const { items } = await api("/api/entities/label");
+  state.cachedLabels = items || [];
+  $("cached-labels-select").innerHTML = `<option value="">Saved Labels Cache (${state.cachedLabels.length})…</option>` +
+    state.cachedLabels.map((l) => `<option value="${esc(l.mbid)}">${esc(l.name)} ${l.meta?.label_code ? "(" + esc(l.meta.label_code) + ")" : ""}</option>`).join("");
+}
+
+// ---------------- Artist Credits ----------------
+function renderArtistCredits() {
+  const d = state.draft;
+  const cont = $("ac-container");
+  if (!d) { cont.innerHTML = ""; return; }
+  const acs = d.artist_credits || [];
+  cont.innerHTML = acs.map((ac, idx) => `
+    <div class="row" style="margin-bottom:6px;">
+      <span class="badge ${ac.mbid ? "ok" : "warn"}">${ac.mbid ? "MBID" : "TEXT"}</span>
+      <input class="input" data-ac-idx="${idx}" data-ac-field="name" value="${esc(ac.name || "")}" placeholder="Credited artist name" style="flex:1.2;" />
+      <input class="input mono" data-ac-idx="${idx}" data-ac-field="mbid" value="${esc(ac.mbid || "")}" placeholder="Artist MBID" style="flex:1.4;" />
+      <input class="input mono" data-ac-idx="${idx}" data-ac-field="join_phrase" value="${esc(ac.join_phrase || "")}" placeholder="Join (e.g. ' & ')" style="width:110px;" />
+      <button class="btn sm" data-ac-find="${idx}">Find</button>
+      <button class="btn sm danger" data-ac-del="${idx}">×</button>
+    </div>
+  `).join("");
+  cont.querySelectorAll("input[data-ac-idx]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      d.artist_credits[Number(inp.dataset.acIdx)][inp.dataset.acField] = inp.value;
+    });
+  });
+  cont.querySelectorAll("button[data-ac-find]").forEach((b) => {
+    b.addEventListener("click", () => {
+      window._acTargetIdx = Number(b.dataset.acFind);
+      $("artist-lookup-q").value = d.artist_credits[window._acTargetIdx]?.name || "";
+      runArtistLookup();
+    });
+  });
+  cont.querySelectorAll("button[data-ac-del]").forEach((b) => {
+    b.addEventListener("click", () => {
+      d.artist_credits.splice(Number(b.dataset.acDel), 1);
+      renderArtistCredits();
+    });
+  });
+}
+$("btn-add-ac-row").addEventListener("click", () => {
+  if (!state.draft) return;
+  state.draft.artist_credits = state.draft.artist_credits || [];
+  state.draft.artist_credits.push({ mbid: null, name: "", join_phrase: "" });
+  renderArtistCredits();
+});
+async function runArtistLookup() {
+  const q = $("artist-lookup-q").value.trim();
+  if (!q) return;
+  try {
+    const { items } = await api(`/api/mb/search?type=artist&q=${encodeURIComponent(q)}&limit=8`);
+    $("artist-search-results").innerHTML = `<div class="picker-results">` + items.map((a, idx) => `
+      <div class="picker-row" data-pick-ar="${idx}">
+        <div><strong>${esc(a.name)}</strong> ${a.type ? `<span class="badge">${esc(a.type)}</span>` : ""} <span style="color:var(--text-3);font-size:11px;">${esc(a.disambiguation || "")}</span></div>
+        <button class="btn sm primary">Bind</button>
+      </div>
+    `).join("") + `</div>`;
+    $("artist-search-results").querySelectorAll("[data-pick-ar]").forEach((r) => {
+      r.addEventListener("click", async () => {
+        const a = items[Number(r.dataset.pickAr)];
+        const idx = window._acTargetIdx || 0;
+        if (!state.draft.artist_credits[idx]) state.draft.artist_credits[idx] = { mbid: null, name: "", join_phrase: "" };
+        state.draft.artist_credits[idx].mbid = a.mbid;
+        if (!state.draft.artist_credits[idx].name) state.draft.artist_credits[idx].name = a.name;
+        await api("/api/entities/remember", { method: "POST", body: { kind: "artist", name: a.name, mbid: a.mbid } });
+        $("artist-search-results").innerHTML = "";
+        renderArtistCredits();
+        toast(`Bound artist: ${a.name}`);
+      });
+    });
+  } catch (err) { toast(err.message); }
+}
+$("btn-artist-search").addEventListener("click", runArtistLookup);
+$("artist-lookup-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runArtistLookup(); });
+
+// ---------------- Tracklist & Capitalization Pre-Flight ----------------
+function renderTracklist() {
+  const d = state.draft;
+  const cont = $("tracklist-container");
+  if (!d || !(d.media || []).length) { cont.innerHTML = `<div style="color:var(--text-3);">No tracks loaded.</div>`; return; }
+
+  cont.innerHTML = (d.media || []).map((med, mIdx) => {
+    const rows = (med.tracks || []).map((tr, tIdx) => {
+      const key = `${med.position}:${tr.position}`;
+      const lint = state.lintMap[key];
+      const safety = tr.recording_mbid ? state.recSafetyMap[tr.recording_mbid] : null;
+      const issueBadges = (lint?.issues || []).map((i) =>
+        `<span class="badge ${i.severity === "blocker" ? "del" : "warn"}" title="${esc(i.message)}">${esc(i.code)}</span>`
+      ).join(" ");
+      const diffPreview = lint && lint.changed
+        ? `<div style="font-size:11.5px;color:var(--ok);margin-top:3px;">→ ${esc(lint.formatted)}</div>` : "";
+      const safetyHtml = safety
+        ? `<span class="badge ${safety.safe_to_sync_recording_title ? "ok" : "warn"}" title="${esc(safety.recommendation)}">${safety.safe_to_sync_recording_title ? "Exclusive" : `Shared (${safety.other_release_count + 1})`}</span>`
+        : (tr.recording_mbid ? `<span class="mono" style="color:var(--text-3);font-size:10.5px;">${esc(tr.recording_mbid.slice(0, 8))}…</span>` : "");
+
+      return `
+        <tr>
+          <td class="mono" style="width:42px;">${esc(tr.number || tr.position)}</td>
+          <td>
+            <input class="input" data-m="${mIdx}" data-t="${tIdx}" value="${esc(tr.title || "")}" />
+            ${diffPreview}
+            ${issueBadges ? `<div style="margin-top:3px;">${issueBadges}</div>` : ""}
+          </td>
+          <td class="mono" style="width:62px;color:var(--text-3);">${fmtMs(tr.length_ms)}</td>
+          <td style="width:120px;">${safetyHtml}</td>
+          <td style="width:82px;text-align:center;">
+            <input type="checkbox" data-sync-m="${mIdx}" data-sync-t="${tIdx}" ${tr.sync_recording ? "checked" : ""} ${tr.recording_mbid ? "" : "disabled"} title="Also update underlying MB Recording title" />
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    return `
+      <div style="margin-bottom:14px;">
+        <div class="row" style="margin-bottom:6px;">
+          <strong>Disc ${med.position}</strong>
+          <select class="select" data-med-fmt="${mIdx}" style="width:140px;">
+            ${["CD","SACD","Hybrid SACD","SHM-CD","Digital Media",'12" Vinyl',"Vinyl"].map((f) => `<option ${med.format === f ? "selected" : ""}>${esc(f)}</option>`).join("")}
+          </select>
+          <input class="input" data-med-title="${mIdx}" value="${esc(med.title || "")}" placeholder="Optional disc subtitle" style="max-width:300px;" />
+        </div>
+        <table>
+          <thead><tr><th>#</th><th>Track Title</th><th>Len</th><th>Recording</th><th>Sync Rec</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }).join("");
+
+  cont.querySelectorAll("input[data-m]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      d.media[Number(inp.dataset.m)].tracks[Number(inp.dataset.t)].title = inp.value;
+    });
+  });
+  cont.querySelectorAll("input[data-sync-m]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      d.media[Number(cb.dataset.syncM)].tracks[Number(cb.dataset.syncT)].sync_recording = cb.checked;
+    });
+  });
+  cont.querySelectorAll("select[data-med-fmt]").forEach((s) => {
+    s.addEventListener("change", () => { d.media[Number(s.dataset.medFmt)].format = s.value; });
+  });
+  cont.querySelectorAll("input[data-med-title]").forEach((inp) => {
+    inp.addEventListener("input", () => { d.media[Number(inp.dataset.medTitle)].title = inp.value; });
+  });
+}
+
+async function runLintPreview(applyNow = false) {
+  if (!state.draft) return;
+  const mode = $("fmt-mode").value;
+  const keys = [];
+  const titles = [];
+  for (const med of state.draft.media || []) {
+    for (const tr of med.tracks || []) {
+      keys.push([med, tr, `${med.position}:${tr.position}`]);
+      titles.push(tr.title || "");
+    }
+  }
+  const { results } = await api("/api/style/format", { method: "POST", body: { titles, mode } });
+  state.lintMap = {};
+  let changed = 0;
+  results.forEach((r, idx) => {
+    const [med, tr, key] = keys[idx];
+    if (applyNow && r.changed) {
+      tr.title = r.formatted;
+      changed++;
+    } else {
+      state.lintMap[key] = r;
+    }
+  });
+  renderTracklist();
+  renderPreflightBanner();
+  toast(applyNow ? `Applied ${mode} formatting to ${changed} track(s)` : `Linted ${results.length} track(s)`);
+}
+$("btn-lint-preview").addEventListener("click", () => runLintPreview(false));
+$("btn-apply-format").addEventListener("click", () => runLintPreview(true));
+
+$("btn-check-rec-safety").addEventListener("click", async () => {
+  if (!state.draft) return;
+  const recIds = [];
+  for (const med of state.draft.media || []) {
+    for (const tr of med.tracks || []) {
+      if (tr.recording_mbid) recIds.push(tr.recording_mbid);
+    }
+  }
+  if (!recIds.length) return toast("No Recording MBIDs present on this draft.");
+  toast(`Checking ${recIds.length} recording(s) on MusicBrainz…`);
+  try {
+    const { results } = await api("/api/mb/recording-safety", {
+      method: "POST",
+      body: { recording_mbids: recIds, release_mbid: state.draft.mb_release_id || null },
+    });
+    state.recSafetyMap = results;
+    for (const med of state.draft.media || []) {
+      for (const tr of med.tracks || []) {
+        const info = results[tr.recording_mbid];
+        if (info) tr.sync_recording = Boolean(info.safe_to_sync_recording_title);
+      }
+    }
+    renderTracklist();
+    toast("Recording safety check complete!");
+  } catch (err) { toast(err.message); }
+});
+
+// ---------------- Release Actions (Seed / Stage Edit / DiscID / Save) ----------------
+$("btn-save-draft").addEventListener("click", async () => {
+  if (!state.draft) return toast("Nothing loaded to save.");
+  syncDraftFromInputs();
+  const { draft } = await api("/api/drafts", { method: "POST", body: { draft: state.draft } });
+  state.draft = draft;
+  renderDraft();
+  toast(`Saved draft ${draft.draft_id}`);
+});
+
+$("btn-seed-release").addEventListener("click", async () => {
+  if (!state.draft) return toast("Load an album first.");
+  syncDraftFromInputs();
+  try {
+    const res = await api("/api/seed/release", { method: "POST", body: { draft: state.draft } });
+    state.draft.draft_id = res.draft_id;
+    const blockers = (res.warnings || []).filter((w) => w.severity === "blocker");
+    if (blockers.length) {
+      const ok = confirm(`Pre-flight found ${blockers.length} blocker(s):\n- ${blockers.map((b) => b.message).join("\n- ")}\n\nOpen MusicBrainz Release Editor anyway?`);
+      if (!ok) return;
+    }
+    window.open(res.launch_url, "_blank");
+    toast(`Opened pre-filled MB Release Editor (${res.field_count} fields)`);
+  } catch (err) { toast(err.message); }
+});
+
+$("btn-stage-release-edit").addEventListener("click", async () => {
+  if (!state.draft) return toast("Load an album first.");
+  syncDraftFromInputs();
+  if (!state.draft.mb_release_id) return toast("Enter an Existing Release MBID first (or use Seed New Release).");
+  const track_edits = [];
+  for (const med of state.draft.media || []) {
+    for (const tr of med.tracks || []) {
+      track_edits.push({
+        disc: med.position,
+        position: tr.position,
+        title: tr.title,
+        recording_mbid: tr.recording_mbid,
+        sync_recording: Boolean(tr.sync_recording),
+      });
+    }
+  }
+  const saved = await api("/api/drafts", { method: "POST", body: { draft: state.draft } });
+  state.draft.draft_id = saved.draft.draft_id;
+  const res = await api("/api/bridge/jobs/release-edit", {
+    method: "POST",
+    body: {
+      draft_id: state.draft.draft_id,
+      release_mbid: state.draft.mb_release_id,
+      title: state.draft.title,
+      date: state.draft.date,
+      country: state.draft.country,
+      barcode: state.draft.barcode,
+      no_barcode: state.draft.no_barcode,
+      labels: state.draft.labels || [],
+      track_edits,
+      edit_note: state.draft.edit_note,
+    },
+  });
+  window.open(res.open_url, "_blank");
+  toast("Queued Release Edit job & opened MB Release Editor!");
+  refreshStatus();
+});
+
+$("btn-attach-discid").addEventListener("click", async () => {
+  const discid = state.draft?.discids?.[0];
+  if (!discid) return;
+  const tracks = state.draft?.media?.[0]?.tracks?.length || null;
+  const { url } = await api("/api/seed/discid-url", { method: "POST", body: { discid, tracks } });
+  window.open(url, "_blank");
+});
+
+// ---------------- Work:Part Tree Editor ----------------
+function renderWorkTrees() {
+  const d = state.draft;
+  const cont = $("work-trees-container");
+  if (!d) { cont.innerHTML = `<div style="color:var(--text-3);">Load an album first.</div>`; return; }
+  const trees = d.work_trees || [];
+  if (!trees.length) {
+    cont.innerHTML = `<div style="color:var(--text-3);">No work trees yet. Click "+ Add Work Tree".</div>`;
+    return;
+  }
+
+  cont.innerHTML = trees.map((wt, wIdx) => {
+    const partsHtml = (wt.parts || []).map((p, pIdx) => `
+      <div class="part-row">
+        <div class="mono" style="text-align:center;">
+          #${p.order}
+          <div>
+            <button class="btn sm" style="height:18px;padding:0 4px;" data-pmove="${wIdx}:${pIdx}:-1">↑</button>
+            <button class="btn sm" style="height:18px;padding:0 4px;" data-pmove="${wIdx}:${pIdx}:1">↓</button>
+          </div>
+        </div>
+        <div>
+          <input class="input" data-pf="${wIdx}:${pIdx}:title" value="${esc(p.title || "")}" placeholder="Parent Work: Movement title" />
+          <div style="font-size:11px;color:var(--text-3);margin-top:2px;">
+            Disc ${p.disc || 1} Track ${p.track_position || "?"}
+            ${p.recording_mbid ? `· rec <span class="mono">${esc(p.recording_mbid.slice(0, 8))}…</span>` : "· (no recording MBID yet)"}
+          </div>
+        </div>
+        <input class="input mono" data-pf="${wIdx}:${pIdx}:mbid" value="${esc(p.mbid || "")}" placeholder="Existing Part Work MBID (or blank)" />
+        <select class="select" data-pf="${wIdx}:${pIdx}:attribute">
+          ${["movement", "act", "number", "part of collection"].map((a) => `<option ${p.attribute === a ? "selected" : ""}>${a}</option>`).join("")}
+        </select>
+        <div class="row">
+          <span class="badge ${p.mbid ? "ok" : "accent"}">${p.mbid ? "BOUND" : "NEW"}</span>
+          <button class="btn sm danger" data-pdel="${wIdx}:${pIdx}">×</button>
+        </div>
+      </div>
+    `).join("");
+
+    return `
+      <div class="tree-node" data-wt-idx="${wIdx}">
+        <div class="row-wrap" style="margin-bottom:10px;">
+          <span class="badge ${wt.mbid ? "ok" : "accent"}">${wt.mbid ? "PARENT BOUND" : "NEW PARENT WORK"}</span>
+          <strong>Work #${wIdx + 1}</strong>
+          <div class="spacer"></div>
+          <button class="btn sm" data-wt-match="${wIdx}">Match Existing Composer Works on MB</button>
+          <button class="btn sm" data-wt-fmt="${wIdx}">CSG Format</button>
+          <button class="btn sm danger" data-wt-del="${wIdx}">Remove</button>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:8px;">
+          <div class="field">
+            <label>Parent Work Title (MB CSG)</label>
+            <input class="input" data-wtf="${wIdx}:title" value="${esc(wt.title || "")}" />
+          </div>
+          <div class="field">
+            <label>Existing Parent Work MBID (blank = create)</label>
+            <input class="input mono" data-wtf="${wIdx}:mbid" value="${esc(wt.mbid || "")}" placeholder="Bind existing or capture via queue" />
+          </div>
+          <div class="field">
+            <label>Work Type (Parent only, per MB CSG)</label>
+            <select class="select" data-wtf="${wIdx}:work_type">
+              ${["","Symphony","Concerto","Sonata","Quartet","Suite","Opera","Oratorio","Cantata","Mass","Overture","Partita","Etude","Nocturne","Ballet","Aria","Symphonic poem","Song"].map((t) => `<option ${wt.work_type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-4" style="margin-bottom:8px;">
+          <div class="field">
+            <label>Composer Name + MBID</label>
+            <div class="row">
+              <input class="input" data-wtf="${wIdx}:composer_name" value="${esc(wt.composer_name || "")}" placeholder="Composer" />
+              <button class="btn sm" data-wt-entity="${wIdx}:composer:artist">Find</button>
+            </div>
+            <input class="input mono" style="margin-top:4px;" data-wtf="${wIdx}:composer_mbid" value="${esc(wt.composer_mbid || "")}" placeholder="Composer MBID" />
+          </div>
+          <div class="field">
+            <label>Conductor (cascades to tracks)</label>
+            <div class="row">
+              <input class="input" data-wtf="${wIdx}:conductor_name" value="${esc(wt.conductor_name || "")}" placeholder="Conductor" />
+              <button class="btn sm" data-wt-entity="${wIdx}:conductor:artist">Find</button>
+            </div>
+            <input class="input mono" style="margin-top:4px;" data-wtf="${wIdx}:conductor_mbid" value="${esc(wt.conductor_mbid || "")}" placeholder="Conductor MBID" />
+          </div>
+          <div class="field">
+            <label>Orchestra / Ensemble</label>
+            <div class="row">
+              <input class="input" data-wtf="${wIdx}:orchestra_name" value="${esc(wt.orchestra_name || "")}" placeholder="Orchestra" />
+              <button class="btn sm" data-wt-entity="${wIdx}:orchestra:artist">Find</button>
+            </div>
+            <input class="input mono" style="margin-top:4px;" data-wtf="${wIdx}:orchestra_mbid" value="${esc(wt.orchestra_mbid || "")}" placeholder="Orchestra MBID" />
+          </div>
+          <div class="field">
+            <label>Recording Venue &amp; Date</label>
+            <div class="row">
+              <input class="input" data-wtf="${wIdx}:place_name" value="${esc(wt.place_name || "")}" placeholder="Hall / Studio" />
+              <button class="btn sm" data-wt-entity="${wIdx}:place:place">Find</button>
+            </div>
+            <div class="row" style="margin-top:4px;">
+              <input class="input mono" data-wtf="${wIdx}:recording_date" value="${esc(wt.recording_date || "")}" placeholder="YYYY-MM-DD" />
+              <label style="font-size:11px;white-space:nowrap;"><input type="checkbox" data-wtcb="${wIdx}:live" ${wt.live ? "checked" : ""} /> Live</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="wt-picker-${wIdx}"></div>
+        <div id="wt-matches-${wIdx}"></div>
+
+        <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">
+          <div class="row" style="margin-bottom:6px;">
+            <strong style="font-size:12.5px;">Ordered Parts / Movements (${(wt.parts || []).length})</strong>
+            <div class="spacer"></div>
+            <button class="btn sm" data-padd="${wIdx}">+ Add Part</button>
+          </div>
+          ${partsHtml || `<div style="color:var(--text-3);font-size:12px;">Standalone work (no child parts).</div>`}
+        </div>
+
+        <div class="row-wrap" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+          <button class="btn accent sm" data-wt-queue="${wIdx}">1. Start Work:Part Create Queue ↗</button>
+          <button class="btn primary sm" data-wt-linkparts="${wIdx}">2. Link &amp; Order Parts on Parent Work ↗</button>
+          <button class="btn primary sm" data-wt-rels="${wIdx}">3. Stage Release Relationships (Recordings→Works + Credits) ↗</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  // Bind Work Tree inputs & actions
+  cont.querySelectorAll("[data-wtf]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const [wi, f] = el.dataset.wtf.split(":");
+      trees[Number(wi)][f] = el.value;
+    });
+  });
+  cont.querySelectorAll("[data-wtcb]").forEach((el) => {
+    el.addEventListener("change", () => {
+      const [wi, f] = el.dataset.wtcb.split(":");
+      trees[Number(wi)][f] = el.checked;
+    });
+  });
+  cont.querySelectorAll("[data-pf]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const [wi, pi, f] = el.dataset.pf.split(":");
+      trees[Number(wi)].parts[Number(pi)][f] = el.value;
+    });
+  });
+  cont.querySelectorAll("[data-pmove]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const [wi, pi, dir] = b.dataset.pmove.split(":").map(Number);
+      const arr = trees[wi].parts;
+      const ni = pi + dir;
+      if (ni < 0 || ni >= arr.length) return;
+      [arr[pi], arr[ni]] = [arr[ni], arr[pi]];
+      arr.forEach((x, idx) => { x.order = idx + 1; });
+      renderWorkTrees();
+    });
+  });
+  cont.querySelectorAll("[data-padd]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const wt = trees[Number(b.dataset.padd)];
+      wt.parts = wt.parts || [];
+      wt.parts.push({ order: wt.parts.length + 1, title: `${wt.title}: `, short_part: "", mbid: null, attribute: "movement", disc: 1, track_position: wt.parts.length + 1 });
+      renderWorkTrees();
+    });
+  });
+  cont.querySelectorAll("[data-pdel]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const [wi, pi] = b.dataset.pdel.split(":").map(Number);
+      trees[wi].parts.splice(pi, 1);
+      trees[wi].parts.forEach((x, idx) => { x.order = idx + 1; });
+      renderWorkTrees();
+    });
+  });
+  cont.querySelectorAll("[data-wt-del]").forEach((b) => {
+    b.addEventListener("click", () => {
+      trees.splice(Number(b.dataset.wtDel), 1);
+      renderWorkTrees();
+    });
+  });
+
+  // Inline entity lookup for Composer / Conductor / Orchestra / Place
+  cont.querySelectorAll("[data-wt-entity]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const [wiStr, role, etype] = b.dataset.wtEntity.split(":");
+      const wi = Number(wiStr);
+      const q = trees[wi][`${role}_name`] || "";
+      if (!q.trim()) return toast(`Type a ${role} name first.`);
+      const box = $(`wt-picker-${wi}`);
+      box.innerHTML = `<div style="padding:6px;color:var(--text-3);">Searching ${etype} "${esc(q)}"…</div>`;
+      try {
+        const { items } = await api(`/api/mb/search?type=${etype}&q=${encodeURIComponent(q)}&limit=8`);
+        box.innerHTML = `<div class="picker-results">` + items.map((it, i) => `
+          <div class="picker-row" data-wtpick="${i}">
+            <div><strong>${esc(it.name)}</strong> <span style="font-size:11px;color:var(--text-3);">${esc(it.disambiguation || it.area || "")}</span></div>
+            <button class="btn sm primary">Bind</button>
+          </div>
+        `).join("") + `</div>`;
+        box.querySelectorAll("[data-wtpick]").forEach((row) => {
+          row.addEventListener("click", async () => {
+            const it = items[Number(row.dataset.wtpick)];
+            trees[wi][`${role}_name`] = it.name;
+            trees[wi][`${role}_mbid`] = it.mbid;
+            await api("/api/entities/remember", { method: "POST", body: { kind: etype, name: it.name, mbid: it.mbid } });
+            box.innerHTML = "";
+            renderWorkTrees();
+            toast(`Bound ${role}: ${it.name}`);
+          });
+        });
+      } catch (err) { box.innerHTML = `<div style="color:var(--del);">${esc(err.message)}</div>`; }
+    });
+  });
+
+  // Duplicate-safe Composer Work Matcher
+  cont.querySelectorAll("[data-wt-match]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const wi = Number(b.dataset.wtMatch);
+      const wt = trees[wi];
+      const box = $(`wt-matches-${wi}`);
+      box.innerHTML = `<div style="padding:8px;color:var(--text-3);">Searching existing MB works for "${esc(wt.title)}"…</div>`;
+      try {
+        const { matches } = await api("/api/mb/match-works", {
+          method: "POST",
+          body: {
+            work_title: wt.title,
+            composer_name: wt.composer_name || null,
+            composer_mbid: wt.composer_mbid || null,
+            part_titles: (wt.parts || []).map((p) => p.short_part || p.title),
+          },
+        });
+        if (!matches.length) {
+          box.innerHTML = `<div class="banner ok" style="margin-top:8px;">No existing MB works matched — safe to create a new Parent Work!</div>`;
+          return;
+        }
+        box.innerHTML = `<div class="picker-results">` + matches.map((m, i) => `
+          <div class="picker-row" data-wtbind="${i}">
+            <div>
+              <strong>${esc(m.title)}</strong>
+              <span class="badge accent">${m.match_score}%</span>
+              ${m.type ? `<span class="badge">${esc(m.type)}</span>` : ""}
+              ${(m.parts || []).length ? `<span class="badge ok">${m.parts.length} parts on MB</span>` : ""}
+              <div style="font-size:11px;color:var(--text-3);">${esc(m.disambiguation || "")} · <span class="mono">${esc(m.mbid)}</span></div>
+            </div>
+            <button class="btn sm primary">Bind Parent${(m.parts || []).length ? " + Parts" : ""}</button>
+          </div>
+        `).join("") + `</div>`;
+        box.querySelectorAll("[data-wtbind]").forEach((row) => {
+          row.addEventListener("click", () => {
+            const m = matches[Number(row.dataset.wtbind)];
+            wt.mbid = m.mbid;
+            if (m.type) wt.work_type = m.type;
+            if (m.composers && m.composers[0] && !wt.composer_mbid) {
+              wt.composer_mbid = m.composers[0].mbid;
+              wt.composer_name = m.composers[0].name;
+            }
+            if (m.suggested_part_matches && wt.parts) {
+              m.suggested_part_matches.forEach((sp) => {
+                if (sp.matched_mbid && wt.parts[sp.local_index]) {
+                  wt.parts[sp.local_index].mbid = sp.matched_mbid;
+                }
+              });
+            }
+            box.innerHTML = "";
+            renderWorkTrees();
+            toast(`Bound existing MB work: ${m.title}`);
+          });
+        });
+      } catch (err) { box.innerHTML = `<div style="color:var(--del);">${esc(err.message)}</div>`; }
+    });
+  });
+
+  // CSG Format single work tree
+  cont.querySelectorAll("[data-wt-fmt]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const wt = trees[Number(b.dataset.wtFmt)];
+      const list = [wt.title, ...(wt.parts || []).map((p) => p.title)];
+      const { results } = await api("/api/style/format", { method: "POST", body: { titles: list, mode: "classical_csg" } });
+      wt.title = results[0].formatted;
+      (wt.parts || []).forEach((p, i) => { p.title = results[i + 1].formatted; });
+      renderWorkTrees();
+      toast("Formatted Work + Parts with MB Classical CSG");
+    });
+  });
+
+  // Push 1: Guided Work:Part Creation Queue
+  cont.querySelectorAll("[data-wt-queue]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const wt = trees[Number(b.dataset.wtQueue)];
+      syncDraftFromInputs();
+      const saved = await api("/api/drafts", { method: "POST", body: { draft: state.draft } });
+      state.draft.draft_id = saved.draft.draft_id;
+      const res = await api("/api/bridge/jobs/work-part-queue", {
+        method: "POST",
+        body: { draft_id: state.draft.draft_id, release_mbid: state.draft.mb_release_id || null, work_tree: wt, edit_note: state.draft.edit_note },
+      });
+      refreshStatus();
+      if (res.open_url) {
+        window.open(res.open_url, "_blank");
+        toast("Started Work:Part Create Queue! Submit Parent Work → userscript captures MBID automatically.");
+      } else {
+        toast("All works in this tree already have MBIDs! Proceed to Step 2 or 3.");
+      }
+    });
+  });
+
+  // Push 2: Link & Order Child Parts on Parent Work
+  cont.querySelectorAll("[data-wt-linkparts]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const wt = trees[Number(b.dataset.wtLinkparts)];
+      if (!wt.mbid) return toast("Parent Work needs an MBID first (run Step 1 or bind existing).");
+      const boundParts = (wt.parts || []).filter((p) => p.mbid);
+      if (!boundParts.length) return toast("Child Parts need MBIDs first (run Step 1 or bind existing).");
+      const res = await api("/api/bridge/jobs/work-parts-link", {
+        method: "POST",
+        body: {
+          draft_id: state.draft.draft_id || null,
+          parent_mbid: wt.mbid,
+          parent_title: wt.title,
+          parts: boundParts,
+          edit_note: state.draft.edit_note,
+        },
+      });
+      window.open(res.open_url, "_blank");
+      toast(`Queued ${boundParts.length} ordered parts for Parent Work!`);
+      refreshStatus();
+    });
+  });
+
+  // Push 3: Stage All Release Relationships
+  cont.querySelectorAll("[data-wt-rels]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const wt = trees[Number(b.dataset.wtRels)];
+      syncDraftFromInputs();
+      if (!state.draft.mb_release_id) return toast("Enter the Release MBID on the 'Release & Labels' tab first.");
+      const items = [];
+      const targets = (wt.parts && wt.parts.length)
+        ? wt.parts.map((p) => ({ work_mbid: p.mbid, disc: p.disc, pos: p.track_position, rec: p.recording_mbid, date: p.recording_date || wt.recording_date, live: p.live || wt.live }))
+        : [{ work_mbid: wt.mbid, disc: wt.standalone_disc || 1, pos: wt.standalone_track_position || 1, rec: wt.standalone_recording_mbid, date: wt.recording_date, live: wt.live }];
+
+      for (const t of targets) {
+        if (t.work_mbid) {
+          items.push({
+            role: "performance",
+            disc: t.disc, track_position: t.pos, recording_mbid: t.rec,
+            target_mbid: t.work_mbid, date: t.date || null,
+            attributes: t.live ? ["live"] : [],
+          });
+        }
+        if (wt.conductor_mbid) {
+          items.push({ role: "conductor", disc: t.disc, track_position: t.pos, recording_mbid: t.rec, target_mbid: wt.conductor_mbid, date: t.date || null });
+        }
+        if (wt.orchestra_mbid) {
+          items.push({ role: "orchestra", disc: t.disc, track_position: t.pos, recording_mbid: t.rec, target_mbid: wt.orchestra_mbid, date: t.date || null });
+        }
+        if (wt.place_mbid) {
+          items.push({ role: "recorded_at", disc: t.disc, track_position: t.pos, recording_mbid: t.rec, target_mbid: wt.place_mbid, date: t.date || null });
+        }
+      }
+      if (!items.length) return toast("Bind at least one Work, Conductor, Orchestra, or Place MBID first.");
+      const res = await api("/api/bridge/jobs/release-relationships", {
+        method: "POST",
+        body: {
+          draft_id: state.draft.draft_id || null,
+          release_mbid: state.draft.mb_release_id,
+          release_title: state.draft.title,
+          items,
+          edit_note: state.draft.edit_note,
+        },
+      });
+      window.open(res.open_url, "_blank");
+      toast(`Queued ${items.length} relationship(s) & opened MB Relationship Editor!`);
+      refreshStatus();
+    });
+  });
+}
+
+$("btn-add-work-tree").addEventListener("click", () => {
+  if (!state.draft) state.draft = { title: "Manual Draft", labels: [], artist_credits: [], media: [], work_trees: [] };
+  state.draft.work_trees = state.draft.work_trees || [];
+  state.draft.work_trees.push({ tree_id: `work_${Date.now()}`, title: "", work_type: "Symphony", mbid: null, parts: [] });
+  renderWorkTrees();
+});
+$("btn-reextract-works").addEventListener("click", () => {
+  if (!state.draft) return;
+  toast("Reload album from rail to re-extract works from source tags.");
+});
+
+// ---------------- MB Fast Inspector ----------------
+function renderWorkTreeHtml(node, depth = 0) {
+  const pad = depth * 18;
+  const comps = (node.composers || []).map((c) => `${esc(c.name)} (${esc(c.role)})`).join(", ");
+  const parts = (node.parts || []).map((ch) => renderWorkTreeHtml(ch, depth + 1)).join("");
+  return `
+    <div style="margin-left:${pad}px;padding:6px 10px;border-left:2px solid var(--border-strong);margin-bottom:4px;">
+      <div>
+        ${node.ordering_key != null ? `<span class="badge">#${node.ordering_key}</span>` : ""}
+        <strong>${esc(node.title)}</strong>
+        ${node.type ? `<span class="badge accent">${esc(node.type)}</span>` : ""}
+        ${(node.attributes || []).map((a) => `<span class="badge">${esc(a)}</span>`).join(" ")}
+        <a class="mono" href="${esc(node.url)}" target="_blank" style="margin-left:6px;">${esc(node.mbid)}</a>
+      </div>
+      ${comps ? `<div style="font-size:11.5px;color:var(--text-2);">Composers: ${comps}</div>` : ""}
+      ${parts}
+    </div>
+  `;
+}
+
+function renderReleaseInspector(rel) {
+  $("inspector-output").innerHTML = `
+    <div class="row-wrap" style="margin-bottom:10px;">
+      <strong>${esc(rel.title)}</strong> — ${esc(rel.artist_credit)}
+      <a class="mono" href="${esc(rel.url)}" target="_blank">${esc(rel.mbid)}</a>
+      <span class="badge">${esc(rel.date || "no date")}</span>
+      <span class="badge">${esc(rel.country || "")}</span>
+      ${rel.barcode ? `<span class="badge mono">${esc(rel.barcode)}</span>` : ""}
+    </div>
+    <div style="margin-bottom:10px;">
+      ${(rel.labels || []).map((l) => `<span class="badge ok">${esc(l.name)} ${l.catalog_number ? "· " + esc(l.catalog_number) : ""} (${esc((l.mbid || "").slice(0, 8))})</span>`).join(" ")}
+    </div>
+    ${(rel.media || []).map((m) => `
+      <div style="margin-bottom:12px;">
+        <strong>Disc ${m.position} (${esc(m.format)})</strong> ${esc(m.title)}
+        <table>
+          <thead><tr><th>#</th><th>Track</th><th>Len</th><th>Linked MB Work(s)</th></tr></thead>
+          <tbody>
+            ${(m.tracks || []).map((t) => `
+              <tr>
+                <td class="mono">${esc(t.number)}</td>
+                <td>${esc(t.title)}</td>
+                <td class="mono">${fmtMs(t.length_ms)}</td>
+                <td>${(t.works || []).map((w) => `<a href="https://musicbrainz.org/work/${esc(w.mbid)}" target="_blank">${esc(w.title)}</a>`).join(", ") || `<span style="color:var(--text-3);">—</span>`}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `).join("")}
+  `;
+}
+
+async function runInspector() {
+  const kind = $("insp-kind").value;
+  const mbid = $("insp-mbid").value.trim();
+  const live = $("insp-live").checked ? "1" : "0";
+  if (!mbid) return;
+  $("inspector-output").innerHTML = "Fetching from MusicBrainz WS/2…";
+  try {
+    if (kind === "work") {
+      const { work } = await api(`/api/mb/work/${encodeURIComponent(mbid)}?depth=2&live=${live}`);
+      $("inspector-output").innerHTML = renderWorkTreeHtml(work, 0);
+    } else {
+      const { release, draft } = await api(`/api/mb/release/${encodeURIComponent(mbid)}?live=${live}`);
+      renderReleaseInspector(release);
+      const btn = document.createElement("button");
+      btn.className = "btn sm primary";
+      btn.style.marginTop = "10px";
+      btn.textContent = "Load this Release into Workbench Editor";
+      btn.addEventListener("click", () => { setDraft(draft); switchTab("release"); });
+      $("inspector-output").prepend(btn);
+    }
+  } catch (err) {
+    $("inspector-output").innerHTML = `<span style="color:var(--del);">${esc(err.message)}</span>`;
+  }
+}
+$("btn-insp-go").addEventListener("click", runInspector);
+
+// ---------------- Direct API (OAuth2) ----------------
+async function refreshOAuthStatus() {
+  const st = await api("/api/oauth/status");
+  $("oauth-badge").textContent = st.configured ? "OAuth2 Token Active ✓" : "Not configured";
+  $("oauth-badge").className = `badge ${st.configured ? "ok" : "warn"}`;
+  if (st.client_id && !$("oauth-cid").value) $("oauth-cid").value = st.client_id;
+}
+$("btn-oauth-url").addEventListener("click", async () => {
+  const client_id = $("oauth-cid").value.trim();
+  if (!client_id) return toast("Enter your MusicBrainz OAuth Client ID first.");
+  const { url } = await api("/api/oauth/authorize-url", { method: "POST", body: { client_id } });
+  window.open(url, "_blank");
+});
+$("btn-oauth-exchange").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/oauth/exchange", {
+      method: "POST",
+      body: {
+        client_id: $("oauth-cid").value.trim(),
+        client_secret: $("oauth-csec").value.trim(),
+        code: $("oauth-code").value.trim(),
+      },
+    });
+    toast(`OAuth2 token saved (scope: ${res.scope})`);
+    refreshOAuthStatus();
+  } catch (err) { toast(err.message); }
+});
+$("btn-populate-direct").addEventListener("click", () => {
+  if (!state.draft) return toast("Load a draft first.");
+  const isrcs = {};
+  for (const m of state.draft.media || []) {
+    for (const t of m.tracks || []) {
+      if (t.recording_mbid && t.isrcs && t.isrcs.length) isrcs[t.recording_mbid] = t.isrcs;
+    }
+  }
+  const bcs = {};
+  if (state.draft.mb_release_id && state.draft.barcode) bcs[state.draft.mb_release_id] = state.draft.barcode;
+  $("direct-isrcs").value = JSON.stringify(isrcs, null, 2);
+  $("direct-barcodes").value = JSON.stringify(bcs, null, 2);
+  toast("Populated from active draft");
+});
+async function runDirect(endpoint, fieldId, bodyKey, execute) {
+  try {
+    const mapping = JSON.parse($(fieldId).value || "{}");
+    const res = await api(endpoint, { method: "POST", body: { [bodyKey]: mapping, execute } });
+    const out = $("direct-api-out");
+    out.classList.remove("hidden");
+    out.textContent = res.xml || JSON.stringify(res, null, 2);
+    toast(execute ? "Submitted to MusicBrainz WS/2!" : "XML dry-run preview generated");
+  } catch (err) { toast(err.message); }
+}
+$("btn-isrc-dry").addEventListener("click", () => runDirect("/api/mb/submit-isrcs", "direct-isrcs", "recording_to_isrcs", false));
+$("btn-isrc-exec").addEventListener("click", () => {
+  if (confirm("Submit ISRCs directly to MusicBrainz via OAuth2?")) runDirect("/api/mb/submit-isrcs", "direct-isrcs", "recording_to_isrcs", true);
+});
+$("btn-bc-dry").addEventListener("click", () => runDirect("/api/mb/submit-barcodes", "direct-barcodes", "release_to_barcode", false));
+$("btn-bc-exec").addEventListener("click", () => {
+  if (confirm("Submit Barcodes directly to MusicBrainz via OAuth2?")) runDirect("/api/mb/submit-barcodes", "direct-barcodes", "release_to_barcode", true);
+});
+
+// ---------------- Bridge Jobs & Captures ----------------
+async function refreshBridgeJobs() {
+  const [{ jobs }, { captures }] = await Promise.all([api("/api/bridge/jobs"), api("/api/bridge/captures")]);
+  $("bridge-jobs-list").innerHTML = !jobs.length
+    ? `<div style="color:var(--text-3);">No bridge jobs yet.</div>`
+    : jobs.map((j) => `
+      <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;">
+        <span class="badge ${j.status === "completed" ? "ok" : j.status === "cancelled" ? "del" : "accent"}">${esc(j.status)}</span>
+        <div style="flex:1;">
+          <strong>${esc(j.title)}</strong> <span class="badge">${esc(j.job_type)}</span>
+          <div class="mono" style="color:var(--text-3);font-size:11px;">${esc(j.job_id)} · target: ${esc(j.target_mbid || "—")}</div>
+        </div>
+        ${j.status !== "completed" ? `<button class="btn sm" data-job-st="${esc(j.job_id)}:completed">Complete</button>` : ""}
+        ${j.status !== "cancelled" ? `<button class="btn sm danger" data-job-st="${esc(j.job_id)}:cancelled">Cancel</button>` : ""}
+      </div>
+    `).join("");
+
+  $("bridge-jobs-list").querySelectorAll("[data-job-st]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const [jid, st] = b.dataset.jobSt.split(":");
+      await api(`/api/bridge/jobs/${jid}/status`, { method: "POST", body: { status: st } });
+      refreshBridgeJobs();
+      refreshStatus();
+    });
+  });
+
+  $("bridge-captures-list").innerHTML = !captures.length
+    ? `<div style="color:var(--text-3);">No MBIDs captured yet.</div>`
+    : `<table><thead><tr><th>Time</th><th>Type</th><th>Title</th><th>Captured MBID</th></tr></thead><tbody>` +
+      captures.map((c) => `<tr><td class="mono">${esc((c.captured_at || "").slice(0, 19))}</td><td>${esc(c.entity_type)}</td><td>${esc(c.title)}</td><td class="mono"><a href="https://musicbrainz.org/${esc(c.entity_type)}/${esc(c.mbid)}" target="_blank">${esc(c.mbid)}</a></td></tr>`).join("") +
+      `</tbody></table>`;
+}
+$("btn-refresh-jobs").addEventListener("click", refreshBridgeJobs);
+
+async function refreshStatus() {
+  try {
+    const st = await api("/api/status");
+    $("nav-job-count").textContent = String(st.active_jobs || 0);
+  } catch (_) {}
+}
+
+// Init
+(async function init() {
+  await Promise.all([refreshStatus(), refreshCachedLabels(), loadCatalogList()]);
+})();
+</script>
+</body>
+</html>

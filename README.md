@@ -69,6 +69,7 @@ cp examples/abcde.conf ~/.abcde.conf
 python3 -m venv .venv
 .venv/bin/pip install mutagen          # required
 .venv/bin/pip install google-genai     # optional: only for adjudicate_gemini_decision.py
+.venv/bin/pip install requests         # optional: only for mb_workbench.py (Alpha)
 
 # Create an unwatched staging folder outside your library (<music_dir>)
 mkdir -p <music_dir>_incoming
@@ -222,6 +223,32 @@ Apply this profile in Roon **Settings → Library → Import Settings** as Step 
 
 ---
 
+### 5. MusicBrainz Workbench (`mb_workbench.py`) — Alpha
+
+> **Alpha:** Read-only against local audio files and `music_catalog.db`. The companion userscript hooks into MusicBrainz's internal frontend state (`MB.releaseEditor`, `MB.relationshipEditor`, `MB.linkedEntities`), which is unversioned and may break when MusicBrainz updates its UI. It never submits edits automatically; you review and click **Enter Edit** in your own logged-in browser.
+
+Local Web UI (`http://127.0.0.1:8781`), CLI, and Tampermonkey/Violentmonkey userscript (`mb_workbench_static/mb_workbench.user.js`) for inspecting MusicBrainz data and preparing edits:
+
+- **Label & artist MBID binding:** Resolves and caches MBIDs in `mb_workbench.db` (including `[no label]`) and seeds `labels.x.mbid` / binds via `/ws/js/entity/{mbid}` to avoid MusicBrainz's autocomplete stalling on label confirmation.
+- **Title formatting & linting:** Formats and lints track/work titles offline (`classical_csg`, `english_title`, `sentence`, `german`, `preserve`) instead of using MusicBrainz's Guess Case. Checks `/ws/2/recording/{mbid}?inc=releases` before marking recording titles safe to sync.
+- **`Work:Part` editor & release relationships:** Extracts `Parent Work → Ordered Parts` trees from local tags, searches existing composer works to reduce duplicates, queues seeded `/work/create` steps with parent MBID capture, stages `parts` links (`281`) on `/work/<parent>/edit`, and stages recording-to-work and credit relationships on `/release/<mbid>/edit-relationships`.
+- **Direct WS/2 writes (OAuth2):** Supports dry-run XML preview and authenticated submission for the endpoints MusicBrainz exposes directly (`ISRC` and `barcode`).
+
+```bash
+# Start Web UI + userscript bridge (use --bind 0.0.0.0 for LAN access)
+# Install userscript from http://<host>:8781/mb_workbench.user.js
+.venv/bin/python mb_workbench.py serve --bind 127.0.0.1 --port 8781
+
+# CLI subcommands
+.venv/bin/python mb_workbench.py resolve-label "Deutsche Grammophon" --remember
+.venv/bin/python mb_workbench.py inspect work <work-mbid>
+.venv/bin/python mb_workbench.py format-titles <album_id_or_folder> --mode classical_csg
+.venv/bin/python mb_workbench.py plan-works <album_id_or_folder> --match-mb --out work_plan.json
+.venv/bin/python mb_workbench.py seed-release <album_id_or_folder> --out seed.html
+```
+
+---
+
 ## Repository Files
 
 | File | Purpose |
@@ -237,10 +264,11 @@ Apply this profile in Roon **Settings → Library → Import Settings** as Step 
 | `apply_enrichment.py` | Dry-run preflight, sandbox pilot, phased live writer, and ledger rollback |
 | `boxset_tool.py` | Spec-driven multi-disc box-set organizer |
 | `ingest_incoming.py` | Quarantine CD/download ingest wrapper and `backfill-roon` |
+| `mb_workbench.py` + `mb_*.py` + `mb_workbench_static/` | **Alpha:** MusicBrainz WS/2 CLI, local Web UI (`http://127.0.0.1:8781`), `Work:Part` editor, OAuth2 ISRC/barcode writer, and userscript bridge |
 | `examples/abcde.conf` | `abcde` CD-ripping config template (MusicBrainz DiscID/AlbumID, `folder.jpg`, verified FLAC) |
 | `docs/diagrams/` | Light and dark diagrams embedded in `README.md` |
 | `_agents/skills/music-enrichment/SKILL.md` | Agent runbook for this repository's workflows and safety checks |
-| `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`, `test_reconcile_roon`) |
+| `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`, `test_reconcile_roon`, `test_mb_workbench`) |
 
 ## License
 

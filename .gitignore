@@ -15,6 +15,7 @@ sandbox_pilot/
 # Local environment / secrets
 .env
 .env.*
+.mb_oauth_tokens.json
 
 # OS & editor artifacts
 .DS_Store
