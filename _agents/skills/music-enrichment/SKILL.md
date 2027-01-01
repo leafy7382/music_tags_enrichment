@@ -84,22 +84,29 @@ Use `boxset_tool.py` for flattening/splitting (`flat_split`), merging legacy fol
    .venv/bin/python boxset_tool.py --spec <spec.json> --apply --backup-dir backups/<run> [--cleanup-appledouble]
    ```
 
-### 4. Full-Library Enrichment Pass
-Run when auditing or enriching an entire `<music_dir>`:
-1. `catalog_music.py --music-dir <music_dir> --db music_catalog.db` (strictly read-only).
-2. `reconcile_catalogs.py` (`--sources none` for offline) → optional `reconcile_acoustid.py` → optional `reconcile_roon.py` → optional `adjudicate_gemini_decision.py`.
-3. `build_proposed_enrichment.py` → `review_ui.py` for human approval.
-4. `apply_enrichment.py --dry-run` → optional `--sandbox-dir` pilot → pause `roonserver` → phased `--apply-live --i-have-confirmed-live-writes --backup-dir <dir> --ledger-db <path>`.
-5. Re-catalog into `music_catalog_post.db` to verify post-write state.
+### 4. Full-Library Enrichment & Classical Work/Part Polish Pass
+Run when auditing or enriching an entire `<music_dir>` — always **capture full cloud data from all sources (including Roon) first, enrich & verify accuracy second, and switch Roon Import Settings last**:
+1. **Temporarily switch Roon to Full Cloud (`Prefer Roon`):** Have the user set Roon **Settings → Library → Import Settings** (Album/Track titles, Composition/part grouping, Dates, Credits) to `Prefer Roon` and let Roon reindex so Roon Browse returns true cloud metadata rather than echoing local file tags.
+2. **Capture full cloud data (strictly read-only):**
+   - `catalog_music.py --music-dir <music_dir> --db music_catalog.db`
+   - `reconcile_catalogs.py` (`--sources none` for offline) → optional `reconcile_acoustid.py` → `reconcile_roon.py` (or targeted `RoonBrowseClient` snapshot against live Roon Full Cloud) → optional `adjudicate_gemini_decision.py`.
+3. **Stage, cross-check, & ensure accuracy:**
+   - `build_proposed_enrichment.py` (add `--polish-classical-works` alongside full enrichment, or `--classical-polish-only` for a focused classical `WORK`/`SECTION`/`PART`/`TITLE` + Roon-native `RECORDINGDATE`/`RECORDINGLOCATION`/`LIVE`/`DISCSUBTITLE`/`ARRANGER` batch; `--no-preserve-nicknames` disables nickname preservation).
+   - Cross-check staged proposals against Roon Full Cloud + external sources (catching wrong composers, catalog IDs, or missing arrangers while rejecting Roon Cloud errors/typos), and audit **Roon UI multi-part visibility** (0 unexpected work splits; no lost `(Live)`, arrangement qualifiers, or recording context hidden in `TITLE`-only fields).
+   - Review and approve in `review_ui.py`.
+4. **Preflight & live apply:** `apply_enrichment.py --dry-run` → optional `--sandbox-dir` pilot → stop `roonserver` → phased `--apply-live --i-have-confirmed-live-writes --backup-dir <dir> --ledger-db <path>` → verify `0` failures & bit-exact hashes → restart `roonserver` → re-catalog into `music_catalog_post.db`.
+5. **Final step — Switch Roon Import Settings & spot-check:** Have the user switch Roon **Settings → Library → Import Settings** to the production `Prefer file` + `Merge Roon and file` profile (below), wait ~15–30s, and run a read-only Roon Browse spot-check on updated albums and composer composition counts.
 
 ### 5. Debugging Single-Album Tag or Roon Issues
 1. Inspect the album strictly read-only on disk (or via `catalog_music.py --only-dir <album_dir> --db <tmp.db>`).
 2. Check live Roon Browse API (`http://127.0.0.1:9335`, read-only isolated `multi_session_key`) if Roon display differs from embedded tags; verify whether the mismatch comes from Roon cloud metadata or file tags before editing anything.
 3. Verify root causes against these project tagging policies before patching:
-   - `DATE` = edition release/reissue date (unified across box-set discs); `ORIGINALDATE` = original recording/first-release year.
-   - Performers in `ARTIST`/`ALBUMARTIST`; non-performing composers strictly in per-track `COMPOSER`; production roles separated into `PRODUCER`/`ENGINEER`/`ARRANGER`.
+   - `DATE` = edition release/reissue date (unified across box-set discs); `ORIGINALDATE` = original recording/first-release year; per-track performance metadata uses Roon-native `RECORDINGDATE`, `RECORDINGLOCATION`, `LIVE=1`, and `DISCSUBTITLE`.
+   - Performers in `ARTIST`/`ALBUMARTIST`; non-performing composers strictly in per-track `COMPOSER`; production and arrangement roles separated into `PRODUCER`/`ENGINEER`/`ARRANGER`.
    - Native multi-value fields on Vorbis and ID3v2.4, respecting `audio_io.NEVER_SPLIT`.
    - Dual classical schema: `WORK`, `SECTION`, numbered `PART` (Roon) + unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING` (Apple/Picard).
+   - **Roon UI multi-part visibility rule:** When both `WORK` and `PART` are present, Roon displays `WORK` → `SECTION` → `PART` and **hides `TITLE`** on the album tracklist. Never drop meaningful performance/arrangement context (e.g., `(Live)` on mixed studio/live albums, or orchestral arrangement qualifiers) solely into `TITLE` without keeping it visible in `WORK`/`PART` or Roon-native tags.
+   - **Recommended Roon Import Settings:** `Prefer file` for Album Title/Artist/Composition grouping/Dates/Labels/Disc title & year/Track title/Recording location & start date/Main performer/Composer/Conductor; `Prefer best` for Artwork; `Merge Roon and file` for Other performer/Ensemble/Production credits.
 
 ## Validation & Rollback
 

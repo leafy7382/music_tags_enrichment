@@ -760,6 +760,10 @@ TAG_FORMAT_MAPPINGS: dict[str, tuple[str, str, str]] = {
     "DATE": ("DATE", "TDRC", "©day"),
     "ORIGINALDATE": ("ORIGINALDATE", "TDOR", "----:com.apple.iTunes:ORIGINALDATE"),
     "ORIGINALYEAR": ("ORIGINALYEAR", "TXXX:ORIGINALYEAR", "----:com.apple.iTunes:ORIGINALYEAR"),
+    "RECORDINGDATE": ("RECORDINGDATE", "TXXX:RECORDINGDATE", "----:com.apple.iTunes:RECORDINGDATE"),
+    "RECORDINGLOCATION": ("RECORDINGLOCATION", "TXXX:RECORDINGLOCATION", "----:com.apple.iTunes:RECORDINGLOCATION"),
+    "LIVE": ("LIVE", "TXXX:LIVE", "----:com.apple.iTunes:LIVE"),
+    "DISCSUBTITLE": ("DISCSUBTITLE", "TXXX:DISCSUBTITLE", "----:com.apple.iTunes:DISCSUBTITLE"),
     "TRACKNUMBER": ("TRACKNUMBER", "TRCK", "trkn"),
     "DISCNUMBER": ("DISCNUMBER", "TPOS", "disk"),
     "GENRE": ("GENRE", "TCON", "©gen"),
@@ -2902,9 +2906,2081 @@ def _enforce_classical_movement_totals(
     return fixed_count
 
 
+# ---------- Wave 1 & 2 Reusable Per-Work Classical Normalizer ----------
+
+_POLISH_CAT_RE = re.compile(
+    r"\b(BWV|KV|K\.?|D\.?|Op\.?|Hob\.?|RV|HWV|S\.?|WoO|Sz\.?|BB|B\.?|L\.?|CD|FP|TrV|TH\.?|TWV|M\.?|KK|Wq\.?|Z\.?|Anh\.?)\s*"
+    r"(\d+[a-z]?(?:\s*(?:No\.?|/|#)\s*\d+)?)",
+    re.I,
+)
+_POLISH_STRICT_CAT_RE = re.compile(
+    r"\b("
+    r"(?:BWV|HWV|TrV|TWV|TH|FP|RV|BB|WoO)\s*\d+[a-z]?"
+    r"|(?:Op|KV|Hob|Sz)\.\s*(?:\d+[a-z]?|posth\.)"
+    r"|(?:K|D|M|B|S|L)\.\s*\d+[a-z]?"
+    r")\b",
+    re.I,
+)
+_POLISH_EDITION_NOISE_RE = re.compile(
+    r"(?:\s*\((?:Recorded\s+[^()]{4,40}|(?:\d{4}\s+)?Remastered(?:\s+Version)?|Live(?:\s+In\s+[^()]+)?|Mono|Stereo)\)"
+    r"|\s+-\s*Remastered)\s*",
+    re.I,
+)
+_POLISH_RECORDED_DATE_RE = re.compile(
+    r"\(\s*Recorded\s+(?:(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s*(\d{4})|(\d{4}))\s*\)",
+    re.I,
+)
+_POLISH_LIVE_TAG_RE = re.compile(r"\(\s*(Live(?:\s+In\s+[^()]+)?)\s*\)", re.I)
+_POLISH_QUALIFIER_PAREN_RE = re.compile(
+    r"\(\s*((?:Arr\.?|Arranged|Ed\.?|Edited|Transcr\.?|Orch\.?|Written\s+for|Version\s+for)\b[^()]*)\)",
+    re.I,
+)
+_POLISH_QUALIFIER_DASH_RE = re.compile(
+    r"\s*[-–—]\s*(Arr\.\s+by\s+[^:]+?)(?=\s*:)",
+    re.I,
+)
+_POLISH_TRAILING_ATTACCA_RE = re.compile(
+    r"(?:\s*[-–—]\s*\(?\s*attac[ck]?a\s*[-–—]?\s*\)?\s*[:?]?|\s*\(\s*attac[ck]?a\s*[-–—]?\s*\)\s*[:?]?)\s*$",
+    re.I,
+)
+_POLISH_TRAILING_BARE_DASH_RE = re.compile(r"\s*[-–—]\s*$")
+_POLISH_SONGS_LEAK_RE = re.compile(
+    r"^\d+\.\s*\(\d+\),\s*(Op\.?\s*\d+)\s*[-–—]\s*(No\.?\s*(\d+)\b.*)$",
+    re.I,
+)
+_POLISH_SCHEHERAZADE_PART_RE = re.compile(
+    r"^(?:\d+\.\s*)?Symphonische\s+Suite\s+Op\.?\s*35\s*\(\s*(\d+)\.\s*Satz:\s*(.+)\)\s*$",
+    re.I,
+)
+_POLISH_CREDIT_PART_RE = re.compile(
+    r"^(?:\d+\.\s*|No\.?\s*\d+[\.,:\s]*)?(?:Revised|Edited|Arranged|Transcribed|Orchestrated)\s+by\s+(.+?)\s*$",
+    re.I,
+)
+_POLISH_BAROQUE_MVT_RE = re.compile(
+    r"\b(Sinfonia|Allemande|Courante|Corrente|Sarabande|Rondeaux|Rondeau|Capriccio|Gigue|Air|"
+    r"Menuet|Minuet|Bourr[eé]e|Bour[eé]e|Gavotte|Passepied|Pr[eé]lude|Prelude|Fuga|Fugue|Siciliana|Siciliano)\b",
+    re.I,
+)
+_POLISH_PRELUDE_OP28_RE = re.compile(
+    r"^Pr[eé]lude\s+Op\.?\s*28\s+No\.?\s*(\d{1,2})\s+in\s+(.+)$",
+    re.I,
+)
+_POLISH_HYPHEN_SEP_RE = re.compile(
+    r"(?:\s+[-–—]\s+|(?<=\S)[-–—]\s+(?=(?:[IVX]{1,6}\.\s|\d{1,2}\.\s|No\.?\s*\d+\b)))"
+)
+_POLISH_SPACE_MVT_RE = re.compile(r"\s+((?:[IVX]{1,5}[a-z]?|\d{1,2})\.\s+\S.*)$")
+_POLISH_TIGHT_COLON_RE = re.compile(r"\S:(?=[A-Za-z0-9IVX])")
+_POLISH_QUOTED_NICK_RE = re.compile(r'(?<!From\s)"([^"]{2,45})"')
+_POLISH_SINGLE_NICK_RE = re.compile(r"(?:(?<=^)|(?<=[\s,]))'([^']{2,35})'(?=$|[\s,\-–—:])")
+_POLISH_MONTH_NUM: dict[str, str] = {
+    "january": "01",
+    "february": "02",
+    "march": "03",
+    "april": "04",
+    "may": "05",
+    "june": "06",
+    "july": "07",
+    "august": "08",
+    "september": "09",
+    "october": "10",
+    "november": "11",
+    "december": "12",
+}
+_POLISH_MVT_START_RE = re.compile(
+    r"^(?:(?:[IVX]{1,5}[a-z]?|\d{1,2})\.\s+|No\.?\s*\d+[\.,:\s]|Scene\s+\d|Tableau\s+[IVX]|Part\s+\d)",
+    re.I,
+)
+_POLISH_TYPO_FIXES: tuple[tuple[str, str], ...] = (
+    ("Andantino simplice", "Andantino semplice"),
+    ("Latenbande", "Lautenbande"),
+    ("Tockne Blumen", "Trockne Blumen"),
+    ("Andant amoroso", "Andante amoroso"),
+    ("vorzugtragen", "vorgetragen"),
+    ("Stark and markirt", "Stark und markiert"),
+    ("Jesus bleibet meine Freude", "Jesu bleibet meine Freude"),
+    ("Im Angang", "Im Anfang"),
+    ("Inferma nostri corporis", "Infirma nostri corporis"),
+    ("Tempo di Bourree", "Tempo di Bourrée"),
+    ("Bourée", "Bourrée"),
+    ("Estaciónes porteñas", "Estaciones porteñas"),
+)
+_POLISH_BAD_ACCENTS: frozenset[str] = frozenset({"anciénne", "estaciónes"})
+_POLISH_NUM_MONTH: dict[str, str] = {
+    "01": "January",
+    "02": "February",
+    "03": "March",
+    "04": "April",
+    "05": "May",
+    "06": "June",
+    "07": "July",
+    "08": "August",
+    "09": "September",
+    "10": "October",
+    "11": "November",
+    "12": "December",
+}
+_POLISH_ARRANGER_CANON: dict[str, str] = {
+    "popov": "Nicolai Popov",
+    "ottensamer": "Andreas Ottensamer",
+    "kocian": "Jaroslav Kocián",
+    "auer": "Leopold Auer",
+    "catherine": "Georges Catherine",
+    "kreisler": "Fritz Kreisler",
+    "webern": "Anton Webern",
+    "debussy": "Claude Debussy",
+    "claude debussy": "Claude Debussy",
+    "milone": "Julian Milone",
+    "hubert": "Eduardo Hubert",
+    "carli": "José Carli",
+    "runge": "Eckart Runge",
+    "ammon": "Jacques Ammon",
+    "hammon": "Jacques Ammon",
+    "storlokken": "Jarle Storløkken",
+    "medaglia": "Júlio Medaglia",
+    "brouwer": "Leo Brouwer",
+    "gupta": "Rolf Gupta",
+    "desyatnikov": "Leonid Desyatnikov",
+    "szeryng": "Henryk Szeryng",
+    "henryk szeryng": "Henryk Szeryng",
+}
+_POLISH_ARRANGER_CLAUSE_RE = re.compile(
+    r"(?:[\(\[]\s*(?:Arr\.?|Arranged|Orch\.?|Orchestrated|Transcr\.?|Transcribed|Ed\.?|Edited|Rev\.?|Revised)"
+    r"(?:\s+by)?\s+([^\)\]]+?)\s*[\)\]]"
+    r"|[-–—]\s*(?:Arr\.?|Orch\.?|Transcr\.?)\s+by\s+([^:]+?)(?=\s*:|$))",
+    re.I,
+)
+_POLISH_LIVE_LOC_RE = re.compile(r"^Live\s+In\s+([A-Za-zÀ-ÿ\s.\-]+?)\s*/\s*(\d{4})$", re.I)
+_POLISH_BRACKET_LIVE_RE = re.compile(r"\[\s*Live\s*\]", re.I)
+_POLISH_DOUBLED_MVT_PREFIX_RE = re.compile(r"^(\d+)\.\s+\1[,\.]\s+(.+)$")
+_NICKNAME_SYNONYM_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"harp study", "aeolian harp"}),
+    frozenset({"butterfly", "butterfly wings"}),
+    frozenset({"pathetique", "pathétique"}),
+    frozenset({"funeral march", "march funebre", "marche funebre"}),
+    frozenset({"les adieux"}),
+    frozenset({"raindrop", "raindrop prelude"}),
+    frozenset({"black key", "black keys"}),
+    frozenset({"moonlight", "moonlight sonata"}),
+    frozenset({"pastoral", "pastorale"}),
+    frozenset({"grand sonata", "grande sonate"}),
+    frozenset({"hunt", "the hunt"}),
+    frozenset({"a therese", "for therese", "a thérèse"}),
+)
+_POLISH_VOCAL_WORK_RE = re.compile(
+    r"\b(opera|zauberfl[oö]te|aida|carmen|figaro|don\s+giovanni|tosca|boh[eè]me|traviata|"
+    r"rigoletto|requiem|messiah|oratorio|cantata|passion|mass\b|lieder|song\s+cycle)\b",
+    re.I,
+)
+_POLISH_CLASSICAL_FORM_RE = re.compile(
+    r"\b(symphon|sonata|concerto|quartet|quintet|trio|suite|partita|mass|requiem|"
+    r"variations|pr[eé]ludes|[eé]tudes|nocturnes|mazurkas|impromptus|op\.|bwv|k\.|d\.)\b",
+    re.I,
+)
+
+
+def _clean_classical_ws(val: str | None) -> str | None:
+    if val is None:
+        return None
+    s = unicodedata.normalize("NFC", str(val).replace("\xa0", " "))
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    s = re.sub(r"\s+\)", ")", s)
+    return s or None
+
+
+def _strip_edition_noise(val: str | None) -> str | None:
+    if not val:
+        return val
+    s = _clean_classical_ws(val) or ""
+    prev = None
+    while prev != s:
+        prev = s
+        s = _POLISH_EDITION_NOISE_RE.sub(" ", s)
+        s = re.sub(r"\s{2,}", " ", s).strip()
+        s = re.sub(r"\s+\)", ")", s)
+    return s or None
+
+
+def _clean_part_trailing(val: str | None) -> str | None:
+    if not val:
+        return val
+    s = _clean_classical_ws(val) or ""
+    has_attacca = bool(_POLISH_TRAILING_ATTACCA_RE.search(s))
+    if has_attacca:
+        base = _POLISH_TRAILING_ATTACCA_RE.sub("", s).strip()
+        base = _POLISH_TRAILING_BARE_DASH_RE.sub("", base).strip()
+        s = f"{base} - attacca" if base else "attacca"
+    else:
+        prev = None
+        while prev != s:
+            prev = s
+            s = _POLISH_TRAILING_BARE_DASH_RE.sub("", s).strip()
+    s = re.sub(r"\battaca\b", "attacca", s, flags=re.I)
+    return s or None
+
+
+def _polish_cat_tokens(s: str | None) -> set[str]:
+    out: set[str] = set()
+    for m in _POLISH_CAT_RE.finditer(s or ""):
+        pref = re.sub(r"\.", "", m.group(1)).upper()
+        if pref == "KV":
+            pref = "K"
+        num = re.sub(r"no\.?", "/", re.sub(r"\s+", "", m.group(2)).lower())
+        out.add(f"{pref}:{num}")
+    return out
+
+
+def _extract_recorded_iso_date(text: str | None) -> str | None:
+    if not text:
+        return None
+    m = _POLISH_RECORDED_DATE_RE.search(text)
+    if not m:
+        return None
+    if m.group(1) and m.group(2) and m.group(3):
+        mon = _POLISH_MONTH_NUM.get(m.group(1).lower())
+        if mon:
+            return f"{m.group(3)}-{mon}-{int(m.group(2)):02d}"
+    if m.group(4):
+        return m.group(4)
+    return None
+
+
+def _extract_live_tag(text: str | None) -> str | None:
+    if not text:
+        return None
+    m = _POLISH_LIVE_TAG_RE.search(text)
+    return _clean_classical_ws(m.group(1)) if m else None
+
+
+def _extract_live_location_and_year(live_tag: str | None) -> tuple[str | None, str | None]:
+    if not live_tag:
+        return None, None
+    m = _POLISH_LIVE_LOC_RE.match(live_tag.strip())
+    if not m:
+        return None, None
+    return _clean_classical_ws(m.group(1)), m.group(2)
+
+
+def _format_recorded_disc_subtitle(iso_date: str) -> str | None:
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", iso_date.strip())
+    if not m:
+        return None
+    mon = _POLISH_NUM_MONTH.get(m.group(2))
+    if not mon:
+        return None
+    return f"Recorded {mon} {int(m.group(3))}, {m.group(1)}"
+
+
+def _extract_named_arrangers(text: str | None) -> list[str]:
+    """Extract verified canonical arranger/orchestrator/transcriber names from explicit title clauses."""
+    if not text:
+        return []
+    out: list[str] = []
+    for m in _POLISH_ARRANGER_CLAUSE_RE.finditer(text):
+        raw_clause = (m.group(1) or m.group(2) or "").strip()
+        if not raw_clause:
+            continue
+        # Strip trailing 'for <instruments>' / '(1929)' / ', 1929'
+        raw_names = re.split(r"\s+for\s+", raw_clause, maxsplit=1, flags=re.I)[0].strip()
+        raw_names = re.sub(r"\s*(?:\(\d{4}\)|,\s*\d{4})\s*$", "", raw_names).strip()
+        if not raw_names or raw_names.lower().startswith("for "):
+            continue
+        for part in re.split(r"\s*(?:&|and|,|/)\s*", raw_names):
+            cand = _clean_classical_ws(part) or ""
+            if not cand:
+                continue
+            key = strip_accents_lower(cand)
+            canon = _POLISH_ARRANGER_CANON.get(key)
+            if canon and canon not in out:
+                out.append(canon)
+    return out
+
+
+def _extract_title_work_and_movement(title: str, composer: str | None = None) -> tuple[str, str]:
+    """Split a classical TITLE into (work_prefix, movement_text) without dropping colons inside movements."""
+    s = _strip_edition_noise(title) or title
+    comp_last = strip_accents_lower(composer).split()[-1] if strip_accents_lower(composer) else ""
+    comp_full = strip_accents_lower(composer)
+    # Strip leading 'Composer: ...' or 'Composer - ...'
+    if comp_last:
+        if ": " in s:
+            lhs_c, rhs_c = s.split(": ", 1)
+            ln = strip_accents_lower(lhs_c)
+            if ln == comp_full or ln == comp_last or ln.endswith(" " + comp_last):
+                s = rhs_c.strip()
+        if " - " in s:
+            lhs_c, rhs_c = s.split(" - ", 1)
+            ln = strip_accents_lower(lhs_c)
+            if ln == comp_full or ln == comp_last or ln.endswith(" " + comp_last):
+                s = rhs_c.strip()
+
+    # Priority 1: ' - <movement_marker>' (e.g. 'Concerto... - III. Finale: Allegro molto')
+    # Skip if LHS already ends with a space-separated Roman movement (e.g. '... IV. Sarabande - IVa. Les agréments...')
+    for m_dash in re.finditer(r"\s+[-–—]\s+", s):
+        rhs = s[m_dash.end() :].strip()
+        lhs = s[: m_dash.start()].strip()
+        if _POLISH_MVT_START_RE.match(rhs) and not _POLISH_SPACE_MVT_RE.search(lhs):
+            return lhs, (_clean_part_trailing(rhs) or rhs)
+
+    # Priority 2: ': ' (or tight ':') OUTSIDE parentheses (never split inside '(Les Augures: Danses...)')
+    colon_pos = -1
+    depth = 0
+    for idx_c, ch in enumerate(s):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]" and depth > 0:
+            depth -= 1
+        elif depth == 0 and s[idx_c : idx_c + 2] == ": ":
+            colon_pos = idx_c
+            break
+    if colon_pos != -1:
+        lhs, rhs = s[:colon_pos].strip(), s[colon_pos + 2 :].strip()
+        if " - " in rhs and _POLISH_MVT_START_RE.match(rhs.split(" - ", 1)[1].strip()):
+            sub_l, sub_r = rhs.split(" - ", 1)
+            return f"{lhs}: {sub_l.strip()}", (_clean_part_trailing(sub_r.strip()) or sub_r.strip())
+        return lhs, (_clean_part_trailing(rhs) or rhs)
+    m_tc = _POLISH_TIGHT_COLON_RE.search(s)
+    if m_tc:
+        cpos = s.find(":", m_tc.start())
+        # ensure outside parens
+        if s[:cpos].count("(") == s[:cpos].count(")"):
+            return s[:cpos].strip(), (_clean_part_trailing(s[cpos + 1 :].strip()) or s[cpos + 1 :].strip())
+
+    # Priority 3: ' / Scene N - ...'
+    m_sc = re.search(r"\s*/\s*(Scene\s+\d+\b.*)$", s, re.I)
+    if m_sc:
+        return s[: m_sc.start()].strip(), (_clean_part_trailing(m_sc.group(1).strip()) or m_sc.group(1).strip())
+
+    # Priority 4: '(unfinished) Andante - Adagio' (before plain ' - ' so 'Andante - Adagio' isn't split!)
+    m_unf = re.search(r"(\(unfinished\))\s+(.+)$", s, re.I)
+    if m_unf:
+        return s[: m_unf.end(1)].strip(), (_clean_part_trailing(m_unf.group(2).strip()) or m_unf.group(2).strip())
+
+    # Priority 5: space-only movement marker BEFORE plain ' - ' (e.g. 'Symphony No. 7 ... III. Presto - Assai meno presto')
+    m_sp = _POLISH_SPACE_MVT_RE.search(s)
+    if m_sp and (" - " not in s[: m_sp.start()]):
+        return s[: m_sp.start()].strip(), (_clean_part_trailing(m_sp.group(1).strip()) or m_sp.group(1).strip())
+
+    # Priority 6: plain ' - '
+    if " - " in s:
+        lhs, rhs = s.split(" - ", 1)
+        return lhs.strip(), (_clean_part_trailing(rhs.strip()) or rhs.strip())
+
+    if m_sp:
+        return s[: m_sp.start()].strip(), (_clean_part_trailing(m_sp.group(1).strip()) or m_sp.group(1).strip())
+
+    return "", (_clean_part_trailing(s) or s)
+
+
+def _extract_title_movement_text(title: str, composer: str | None = None) -> str:
+    _, mvt = _extract_title_work_and_movement(title, composer)
+    return mvt
+
+
+def _restore_diacritics_from_title(text: str | None, title: str | None) -> str | None:
+    """Restore genuine diacritics from TITLE onto ASCII-stripped twin words in WORK/PART."""
+    if not text or not title:
+        return text
+    title_accented: dict[str, str] = {}
+    for w in re.findall(r"[^\W\d_]+", title, re.U):
+        if len(w) >= 4 and any(ord(c) > 127 for c in w) and "ß" not in w and w.lower() not in _POLISH_BAD_ACCENTS:
+            title_accented.setdefault(strip_accents_lower(w), w)
+    if not title_accented:
+        return text
+
+    def _repl(m: re.Match[str]) -> str:
+        word = m.group(0)
+        if len(word) < 4 or any(ord(c) > 127 for c in word):
+            return word
+        acc = title_accented.get(word.lower())
+        if not acc:
+            return word
+        if word[0].isupper() and acc[0].islower():
+            return acc[0].upper() + acc[1:]
+        if word[0].islower() and acc[0].isupper():
+            return acc[0].lower() + acc[1:]
+        return acc
+
+    return re.sub(r"[^\W\d_]+", _repl, text, flags=re.U)
+
+
+def _fix_known_classical_typos(work: str | None, part: str | None, title: str | None) -> tuple[str | None, str | None, bool]:
+    changed = False
+    nw, np = work, part
+    for old_s, new_s in _POLISH_TYPO_FIXES:
+        if nw and old_s in nw:
+            nw = nw.replace(old_s, new_s)
+            changed = True
+        if np and old_s in np:
+            np = np.replace(old_s, new_s)
+            changed = True
+    if nw:
+        nw2 = re.sub(r"\bNo\.\s*(\d+)in\b", r"No. \1 in", nw)
+        nw2 = re.sub(r"\s+,", ",", nw2)
+        if nw2 != nw:
+            nw = nw2
+            changed = True
+    if np:
+        np2 = re.sub(r"\s+([,!?])", r"\1", np)
+        if title and "Drammatico" in title and re.search(r"\bDramatico\b", np2):
+            np2 = re.sub(r"\bDramatico\b", "Drammatico", np2)
+        if np2 != np:
+            np = np2
+            changed = True
+    if title:
+        nw_d = _restore_diacritics_from_title(nw, title)
+        np_d = _restore_diacritics_from_title(np, title)
+        if nw_d != nw or np_d != np:
+            nw, np = nw_d, np_d
+            changed = True
+    return nw, np, changed
+
+
+def _extract_missing_qualifiers(
+    orig_title: str | None,
+    work: str | None,
+    part: str | None,
+    composer: str | None = None,
+) -> tuple[list[str], list[str]]:
+    """Extract arrangement/edition/dedication/version qualifiers present in TITLE but absent from WORK/PART."""
+    if not orig_title or not work:
+        return [], []
+    work_prefix, _ = _extract_title_work_and_movement(orig_title, composer)
+    sep_boundary = len(work_prefix) if work_prefix else len(orig_title)
+    existing_norm = strip_accents_lower(f"{work} {part or ''}")
+    work_quals: list[str] = []
+    tail_quals: list[str] = []
+
+    def _is_missing(qtext: str) -> bool:
+        toks = [t for t in re.findall(r"[a-z0-9]+", strip_accents_lower(qtext)) if len(t) >= 3 and t not in {"for", "and", "the", "with", "arr", "version"}]
+        return bool(toks) and any(t not in existing_norm for t in toks)
+
+    for m in _POLISH_QUALIFIER_PAREN_RE.finditer(orig_title):
+        q_inner = _clean_classical_ws(m.group(1)) or ""
+        if not q_inner or not _is_missing(q_inner):
+            continue
+        q_fmt = f"({q_inner})"
+        if m.start() < sep_boundary and m.end() <= len(orig_title) - 3:
+            if q_fmt not in work_quals:
+                work_quals.append(q_fmt)
+        else:
+            if q_fmt not in tail_quals:
+                tail_quals.append(q_fmt)
+
+    for m in _POLISH_QUALIFIER_DASH_RE.finditer(orig_title):
+        q_inner = _clean_classical_ws(m.group(1)) or ""
+        if not q_inner or not _is_missing(q_inner):
+            continue
+        # Avoid nested parens like '(Arr. by Webern for orch. (1929))' -> '(Arr. by Webern for orch., 1929)'
+        q_clean = re.sub(r"\s*\((\d{4})\)\s*$", r", \1", q_inner)
+        q_fmt = f"({q_clean})"
+        if q_fmt not in work_quals:
+            work_quals.append(q_fmt)
+
+    return work_quals, tail_quals
+
+
+def _enrich_work_from_title(
+    work: str,
+    title_work_prefix: str,
+    *,
+    has_subtitle: bool = False,
+) -> tuple[str, str | None, list[str]]:
+    """Preserve missing catalog IDs, key signatures, and essential instrumentation/subtitles from TITLE onto WORK."""
+    if not work or not title_work_prefix:
+        return work, None, []
+    nw = work
+    extra_section: str | None = None
+    reasons: list[str] = []
+
+    # 1. Missing strict catalog IDs (Op., BWV, TrV, M., B., TH, HWV, etc.)
+    existing_cats = _polish_cat_tokens(nw)
+    existing_bases = {t.split("/", 1)[0] for t in existing_cats}
+    added_cats: list[str] = []
+    for m in _POLISH_STRICT_CAT_RE.finditer(title_work_prefix):
+        raw_cat = _clean_classical_ws(m.group(1)) or ""
+        # Normalize 'Op.54' -> 'Op. 54', 'BWV248' -> 'BWV 248'
+        norm_cat = re.sub(r"^(Op|KV|Hob|Sz|K|D|M|B|S|L)\.(\S)", r"\1. \2", raw_cat)
+        norm_cat = re.sub(r"^(BWV|HWV|TrV|TWV|TH|FP|RV|BB|WoO)(\d)", r"\1 \2", norm_cat)
+        toks = _polish_cat_tokens(norm_cat)
+        if toks and not any(t in existing_cats or t in existing_bases for t in toks):
+            added_cats.append(norm_cat)
+            existing_cats |= toks
+            existing_bases |= {t.split("/", 1)[0] for t in toks}
+    if added_cats:
+        nw = f"{nw}, {', '.join(added_cats)}"
+        reasons.append("preserved catalog ID from TITLE in WORK")
+
+    # 2. Missing key signature when WORK has no key and SUBTITLE doesn't already carry it
+    if not has_subtitle and not re.search(
+        r"\b(?:in\s+[A-G](?:[-\s]*(?:flat|sharp))?(?:\s+(?:major|minor))?|en\s+(?:do|r[eé]|mi|fa|sol|la|si)\b)",
+        nw,
+        re.I,
+    ):
+        m_en_key = re.search(r"\b(in\s+[A-G](?:[-\s]*(?:flat|sharp))?\s+(?:major|minor))\b", title_work_prefix, re.I)
+        m_fr_key = re.search(r"\b(en\s+(?:do|r[eé]|mi|fa|sol|la|si)(?:\s+(?:b[eé]mol|di[eè]se))?\s+(?:majeur|mineur))\b", title_work_prefix, re.I)
+        if m_en_key and re.search(r"\b(?:Sonata|Concerto|Symphony|Quartet|Quintet|Trio|Suite)\b", nw, re.I):
+            key_s = re.sub(r"\b(Major|Minor)\b", lambda mo: mo.group(1).lower(), m_en_key.group(1))
+            if re.search(r",?\s*Op\.\s*\d+", nw):
+                nw = re.sub(r",?\s*(Op\.\s*\d+)", f" {key_s}, \\1", nw, count=1)
+            else:
+                nw = f"{nw} {key_s}"
+            reasons.append("preserved key signature from TITLE in WORK")
+        elif m_fr_key:
+            key_s = m_fr_key.group(1).lower()
+            if re.search(r",\s*M\.\s*\d+", nw):
+                nw = re.sub(r"(,\s*M\.\s*\d+)", f" {key_s}\\1", nw, count=1)
+            else:
+                nw = f"{nw} {key_s}"
+            reasons.append("preserved key signature from TITLE in WORK")
+
+    # 3. Preserve specific vital instrumentation/title metadata & align known Roon canonical composition titles
+    # 3a. Shostakovich Piano Concertos Nos. 1 & 2 (match Roon canonical compositions)
+    if re.search(r"for\s+piano,\s*trumpet\s*(?:&|and)\s*strings", title_work_prefix, re.I) and (
+        re.search(r"\bNo\.?\s*1\b", nw) or re.match(r"^Concerto\s+for\s+piano,\s*trumpet\s*(?:&|and)\s*strings$", nw, re.I)
+    ):
+        nw = "Piano Concerto No. 1, for piano, trumpet & strings, in C minor, Op. 35"
+        reasons.append("aligned Shostakovich Op. 35 WORK with Roon canonical composition")
+    elif re.match(r"^Concerto\s+for\s+Piano\s+and\s+Orchestra\s+No\.\s*2\s+in\s+F\s+Major(?:,\s*Op\.\s*102)?$", nw, re.I) and re.search(r"\bOp\.?\s*102\b", title_work_prefix, re.I):
+        nw = "Piano Concerto No. 2 in F major, Op. 102"
+        reasons.append("aligned Shostakovich Op. 102 WORK with Roon canonical composition")
+    # 3b. Poulenc Concerto for 2 Pianos in D minor, FP 61
+    if re.match(r"^Concerto\s+for\s+Two\s+Pianos\s+and\s+Orchestra\s+in\s+D\s+Minor$", nw, re.I):
+        nw = "Concerto for 2 pianos & orchestra in D minor, FP 61"
+        reasons.append("aligned Poulenc FP 61 WORK with Roon canonical composition")
+    # 3c. Handel HWV 437 ('Suite No. 4 ... for Harpsichord')
+    if re.match(r"^Suite\s+in\s+D\s+minor,\s*HWV\s*437$", nw, re.I) and re.search(r"Suite\s+No\.\s*4\b.*Harpsichord", title_work_prefix, re.I):
+        nw = "Suite No. 4 in D minor for Harpsichord, HWV 437"
+        reasons.append("preserved suite number/instrumentation from TITLE in WORK")
+    # 3d. Webern Op. 5 ('5 Movements for String Quartet, Op. 5 (Arr. by Webern for orch., 1929)')
+    if re.match(r"^5\s+Movements,\s*Op\.\s*5$", nw, re.I) and re.search(r"for\s+String\s+Quartet", title_work_prefix, re.I):
+        if re.search(r"Arr\.\s+by\s+Webern\s+for\s+orch\.", title_work_prefix, re.I):
+            nw = "5 Movements for String Quartet, Op. 5 (Arr. by Webern for orch., 1929)"
+            reasons.append("preserved instrumentation and orchestral arrangement from TITLE in WORK")
+        else:
+            nw = "5 Movements for String Quartet, Op. 5"
+            reasons.append("preserved instrumentation from TITLE in WORK")
+    # 3e. Shostakovich Op. 41a ('Podrugi')
+    if re.match(r"^Girl\s+Friends\s+Op\.\s*41a\s*-\s*Preludes$", nw, re.I) and "podrugi" in title_work_prefix.lower():
+        nw = "Preludes from Podrugi (The Girlfriends), Op. 41a"
+        reasons.append("preserved original Russian work title from TITLE in WORK")
+    # 3f. Bach Christmas Oratorio BWV 248 Pt. 2
+    m_pt = re.search(r"\bPt\.\s*(\d+)\b", title_work_prefix, re.I)
+    if m_pt and "christmas oratorio" in nw.lower():
+        extra_section = f"Part {m_pt.group(1)}"
+    # 3g. Missing Piano Sonata number on WORK when TITLE has 'Piano Sonata No. N' (e.g. Pollini CD59 Opp. 101 & 106)
+    if re.match(r"^Piano\s+Sonata\s+in\s+[A-G]", nw, re.I):
+        m_sn = re.search(r"\bPiano\s+Sonata\s+no\.?\s*(\d{1,2})\b", title_work_prefix, re.I)
+        if m_sn:
+            nw = re.sub(r"^(Piano\s+Sonata)\s+(in\s+)", rf"\1 No. {m_sn.group(1)} \2", nw, count=1, flags=re.I)
+            reasons.append("preserved sonata number from TITLE in WORK")
+
+    return nw, extra_section, reasons
+
+
+def _norm_cmp_tokens(s: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", strip_accents_lower(s))
+
+
+def _enrich_truncated_part_from_title(
+    part: str | None,
+    title_mvt: str | None,
+    work: str | None,
+    orig_title: str | None,
+) -> tuple[str | None, str | None, list[str]]:
+    """Enrich truncated PART from TITLE when PART is a shortened stub of TITLE's movement text.
+
+    Returns (new_part, extra_title_subtitle, reasons).
+    """
+    if not part or not title_mvt:
+        return part, None, []
+    reasons: list[str] = []
+    extra_title_subtitle: str | None = None
+
+    # Special lossless guard for 4647342 Pictures at an Exhibition (user requested Roon long part titles; preserve Track 12 bundled movement & Track 13 Baba-Yaga)
+    if re.match(r"^\d+\.\s+Movement\s+[IVX]+,", part) or (work and "kartinki" in work.lower()):
+        if "catacombae" in part.lower() and "cum mortuis in lingua mortua" in title_mvt.lower() and "cum mortuis" not in part.lower():
+            return f"{part} - Cum mortuis in lingua mortua", None, ["preserved bundled movement from TITLE in PART"]
+        if "hut on fowl" in part.lower() and "baba-yaga" in title_mvt.lower() and "baba-yaga" not in part.lower():
+            return f"{part} (Baba-Yaga)", None, ["preserved subtitle (Baba-Yaga) from TITLE in PART"]
+        return part, None, []
+
+    # Strip trailing arrangement/edition parentheticals from title_mvt before comparing (those stay on TITLE)
+    clean_tm = _POLISH_QUALIFIER_PAREN_RE.sub("", title_mvt).strip()
+    clean_tm = _clean_part_trailing(clean_tm) or clean_tm
+    _, bare_tm = _strip_leading_mvt_marker(clean_tm)
+    lead_p, bare_p = _strip_leading_mvt_marker(part)
+
+    # Preserve leading prefix style of PART (e.g. '3.', 'No. 3', or bare)
+    def _reapply_lead(new_bare: str) -> str:
+        m_ar = re.match(r"^(\d+\.\s+)", part)
+        if m_ar:
+            return f"{m_ar.group(1)}{new_bare}"
+        m_no = re.match(r"^(No\.?\s*\d+[\.,:]?\s+)", part, re.I)
+        if m_no:
+            return f"{m_no.group(1)}{new_bare}"
+        return new_bare
+
+    # Special case: Stravinsky Le Sacre du printemps bilingual French subtitle & Lento/Largo & Augurs of Spring
+    if work and "sacre du printemps" in work.lower():
+        np = part
+        if bare_p.endswith("Introduction") and re.search(r"Introduction\s*[-–—]\s*(Lento|Largo)\b", bare_tm, re.I):
+            m_t = re.search(r"Introduction\s*[-–—]\s*(Lento|Largo)\b", bare_tm, re.I)
+            np = f"{part} – {m_t.group(1)}"
+            reasons.append("preserved tempo from TITLE in PART")
+        elif "Dances of the Young Girls" in part and "Augurs of Spring" in bare_tm and "augurs" not in part.lower():
+            np = part.replace("Dances of the Young Girls", "The Augurs of Spring – Dances of the Young Girls")
+            reasons.append("preserved movement title from TITLE in PART")
+        # Extract trailing French parenthetical subtitle like '(Les Augures Printaniers: Danses des Adolescentes)'
+        m_fr = re.search(r"(\((?:Les\s+|Jeu[x]?\s+|Rondes\s+|Cort[eè]ge\s+|Adoration\s+|Danse\s+|Cercles\s+|Glorification\s+|Evocation\s+|Action\s+)[^()]*(?:\([^()]*\))?[^()]*\))\s*$", bare_tm)
+        if m_fr:
+            extra_title_subtitle = m_fr.group(1)
+        return np, extra_title_subtitle, reasons
+
+    # Special case: Mahler Symphony No. 8 Part 1 distinct movement subtitles ('I'/'II', 'Da gaudiorum praemia')
+    if work and "symphony no. 8" in work.lower():
+        if part.rstrip().endswith('"Infirma nostri corporis"'):
+            m_rm = re.search(r"\bInfirma\s+nostri\s+corporis\s+(I{1,2})\b", bare_tm)
+            if m_rm:
+                return f"{part} {m_rm.group(1)}", None, ["preserved section number from TITLE in PART"]
+        if part.rstrip().endswith('"Veni, creator spiritus"') and "da gaudiorum praemia" in bare_tm.lower():
+            return f'{part} – "Da gaudiorum praemia"', None, ["preserved incipit from TITLE in PART"]
+
+    # Special case: Bach BWV 147 ('No. 10, Jesu bleibet meine Freude')
+    if work and "bwv 147" in work.lower() and orig_title and re.search(r"\bNo\.\s*10\b", orig_title) and not re.match(r"^(?:10\.|No\.\s*10)", part):
+        return f"No. 10, {part}", None, ["preserved movement number from TITLE in PART"]
+
+    # Special case: Strauss Salome Scene 4
+    if work and "salome" in work.lower() and re.search(r"Scene\s+4\b", title_mvt, re.I) and "scene" not in part.lower():
+        return "Scene 4: Salome's Dance of the Seven Veils", None, ["preserved scene number from TITLE in PART"]
+
+    # Special case: Debussy Book I No. 10 'La cathédrale engloutie' tempo 'Profondément calme'
+    if (
+        work
+        and "préludes" in work.lower()
+        and "cathédrale engloutie" in part.lower()
+        and orig_title
+        and re.search(r":\s*Profondément calme\s*$", orig_title, re.I)
+        and "profondément calme" not in part.lower()
+    ):
+        return f"{part}. Profondément calme", None, ["preserved tempo marking from TITLE in PART"]
+
+    # Special case: Mahler Sym. 7 Mvt 5 & Beethoven Op. 109 Mvt 3 (partial tempo phrase omitted)
+    if "rondo - finale" in bare_p.lower() and "allegro moderato ma energico" in bare_tm.lower() and "energico" not in bare_p.lower():
+        return part.replace("(Allegro ordinario)", "(Allegro ordinario - Allegro moderato ma energico)"), None, ["preserved tempo marking from TITLE in PART"]
+    if "gesangvoll" in bare_p.lower() and "(molto cantabile ed espressivo)" in bare_p.lower() and "andante molto cantabile" in bare_tm.lower() and "andante" not in bare_p.lower():
+        return part.replace("(Molto cantabile ed espressivo)", "(Andante molto cantabile ed espressivo)"), None, ["preserved tempo marking from TITLE in PART"]
+
+    # General prefix / suffix / token-subset truncation recovery
+    p_toks = _norm_cmp_tokens(bare_p)
+    t_toks = _norm_cmp_tokens(bare_tm)
+    if not p_toks or not t_toks or len(t_toks) <= len(p_toks):
+        return part, None, []
+
+    # Never expand when TITLE movement still has unsplit work text or is a Baroque combined-dance pair ('Menuet I - VI. Bourrée II')
+    if re.search(r"\s+-\s+[IVX]+\.\s+(?:Menuet|Bourr[eé]e|Gavotte)\b", bare_tm, re.I):
+        return part, None, []
+    work_toks = set(_norm_cmp_tokens(work or ""))
+    # Normalize '- IVa. Les agréments...' -> '- Les agréments...'
+    clean_bare_tm = re.sub(r"(\s+[-–—]\s+)[IVX]{1,4}[a-z]?\.\s+", r"\1", bare_tm)
+    clean_bare_tm = _clean_part_trailing(clean_bare_tm) or clean_bare_tm
+
+    # 1. Prefix truncation: bare_tm starts with bare_p tokens and adds >= 1 meaningful word
+    # Never let prefix truncation pull in quoted nicknames (handled cleanly by _inject_missing_nickname)
+    if t_toks[: len(p_toks)] == p_toks and not _POLISH_SINGLE_NICK_RE.search(clean_bare_tm) and not _POLISH_QUOTED_NICK_RE.search(clean_bare_tm):
+        extra = [t for t in t_toks[len(p_toks) :] if t not in {"i", "ii", "iii", "iv", "iva", "no"} and t not in work_toks]
+        if extra:
+            return _reapply_lead(clean_bare_tm), None, ["preserved fuller movement tempo/title from TITLE in PART"]
+
+    # 2. Suffix truncation: bare_tm ends with bare_p tokens and prepends a short program title / tempo (<= 4 words, not work/section/preposition)
+    if t_toks[-len(p_toks) :] == p_toks:
+        prefix_toks = t_toks[: -len(p_toks)]
+        stop_pref = {"in", "on", "of", "the", "a", "an", "for", "no", "nr"}
+        sec_pref = {"book", "part", "pt", "livre", "act", "scene"}
+        if (
+            1 <= len(prefix_toks) <= 4
+            and prefix_toks[0] not in sec_pref
+            and any(t not in stop_pref for t in prefix_toks)
+            and not any(t in work_toks for t in prefix_toks if len(t) >= 4)
+        ):
+            return _reapply_lead(clean_bare_tm), None, ["preserved leading movement title/tempo from TITLE in PART"]
+
+    # 3. Token-subset truncation (e.g. 'Allegro Brio/Presto' -> 'Allegro brio - Presto - Allegretto poco moderato - Allegro con brio - Presto')
+    p_sig = [t for t in p_toks if len(t) >= 3]
+    if (
+        p_sig
+        and not _POLISH_SINGLE_NICK_RE.search(clean_bare_tm)
+        and all(t in t_toks for t in p_sig)
+        and len(t_toks) >= len(p_toks) + 3
+    ):
+        # Ensure first token matches so we don't accidentally replace unrelated wordings
+        if p_toks[0] == t_toks[0]:
+            return _reapply_lead(clean_bare_tm), None, ["preserved fuller movement tempo/title from TITLE in PART"]
+
+    return part, None, []
+
+
+def _strip_leading_mvt_marker(text: str) -> tuple[str | None, str]:
+    s = (text or "").strip()
+    m = re.match(r"^(?:([IVX]{1,5}[a-z]?)|(\d{1,2}))\.\s+(.+)$", s)
+    if m:
+        return (m.group(1) or m.group(2), m.group(3).strip())
+    m_no = re.match(r"^(No\.?\s*\d+[\.,:]?)\s+(.+)$", s, re.I)
+    if m_no:
+        return (m_no.group(1), m_no.group(2).strip())
+    return (None, s)
+
+
+def _nickname_already_present(nick: str, target_text: str) -> bool:
+    nn = strip_accents_lower(nick)
+    tn = strip_accents_lower(target_text)
+    if not nn:
+        return True
+    if nn in tn:
+        return True
+    for grp in _NICKNAME_SYNONYM_GROUPS:
+        if nn in grp and any(syn in tn for syn in grp):
+            return True
+    return False
+
+
+def _inject_missing_nickname(title: str, work: str, part: str | None) -> tuple[str, str | None, bool]:
+    """Preserve double- or single-quoted nickname from TITLE onto WORK or PART if missing from both."""
+    if not title or not work or ('"' not in title and "'" not in title):
+        return work, part, False
+    if _POLISH_VOCAL_WORK_RE.search(work):
+        return work, part, False
+    combined = f"{work} {part or ''}"
+    # Determine separator position in TITLE so we know whether nickname belongs to WORK or PART
+    sep_pos = len(title)
+    m_h = _POLISH_HYPHEN_SEP_RE.search(title)
+    if m_h:
+        sep_pos = min(sep_pos, m_h.start())
+    elif ": " in title:
+        sep_pos = min(sep_pos, title.find(": "))
+    else:
+        m_sp = _POLISH_SPACE_MVT_RE.search(title)
+        if m_sp:
+            sep_pos = min(sep_pos, m_sp.start())
+
+    changed = False
+    new_work, new_part = work, part
+    # Collect double-quoted nicknames first; check single-quoted only if target has no quoted nickname yet
+    candidates: list[tuple[int, str, bool]] = []
+    for m in _POLISH_QUOTED_NICK_RE.finditer(title):
+        before = title[max(0, m.start() - 10) : m.start()]
+        if re.search(r"\bfrom\s+$", before, re.I):
+            continue
+        candidates.append((m.start(), m.group(1).strip(), False))
+    for m in _POLISH_SINGLE_NICK_RE.finditer(title):
+        nick_s = m.group(1).strip()
+        # Skip typos / film references / non-nicknames
+        if nick_s.lower() in {"carwheel"}:
+            continue
+        candidates.append((m.start(), nick_s, True))
+
+    for pos, nick, is_single in candidates:
+        if not nick or len(nick.split()) > 3 or _nickname_already_present(nick, combined):
+            continue
+        if new_part and SequenceMatcher(None, strip_accents_lower(nick), strip_accents_lower(new_part)).ratio() >= 0.50:
+            continue
+        if pos < sep_pos:
+            if is_single and '"' in new_work:
+                continue
+            new_work = f'{new_work} "{nick}"'
+            combined = f"{new_work} {new_part or ''}"
+            changed = True
+        elif new_part:
+            if is_single and '"' in new_part:
+                continue
+            new_part = f'{new_part} "{nick}"'
+            combined = f"{new_work} {new_part}"
+            changed = True
+    return new_work, new_part, changed
+
+
+def _classify_polish_title_sep(
+    title: str | None,
+    work: str | None,
+    part: str | None,
+    section: str | None,
+    composer: str | None,
+) -> str:
+    if not title or not part or not work:
+        return "other"
+    expected = f"{work} — {section}: {part}" if section else f"{work}: {part}"
+    if title == expected:
+        return "exact_work_colon_part"
+    comp_last = strip_accents_lower(composer).split()[-1] if strip_accents_lower(composer) else ""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    if comp_last and re.search(rf"[-:]\s*[^:]*{re.escape(comp_last)}:\s+", ascii_title, re.I):
+        return "duplicated_composer_prefix"
+    has_leading_comp = False
+    if ":" in title and comp_last:
+        before_c = strip_accents_lower(title.split(":", 1)[0])
+        if before_c == strip_accents_lower(composer) or before_c.endswith(" " + comp_last) or before_c == comp_last:
+            has_leading_comp = True
+    rest = title.split(":", 1)[1].strip() if has_leading_comp else title
+    if _POLISH_TIGHT_COLON_RE.search(rest) and ": " not in rest:
+        return "tight_colon_no_space"
+    if ": " in rest:
+        before_c2 = rest.split(": ", 1)[0]
+        if " - " in before_c2 and not re.search(r"Arranged|Transcr|Edition|Version|\"|'", before_c2, re.I):
+            return "composer_prefix_plus_hyphen" if has_leading_comp else "hyphen_work_part"
+        return "composer_prefix_plus_colon" if has_leading_comp else "colon_other_wording"
+    m_h = _POLISH_HYPHEN_SEP_RE.search(rest)
+    if m_h:
+        lhs = rest[: m_h.start()]
+        if re.search(r"\s+(?:[IVX]{1,4}|IVa|\d{1,2})\.\s+\S", lhs):
+            return "space_only_sep"
+        return "composer_prefix_plus_hyphen" if has_leading_comp else "hyphen_work_part"
+    if _POLISH_SPACE_MVT_RE.search(rest):
+        return "space_only_sep"
+    return "other_no_sep"
+
+
+def _is_composer_or_album_work(
+    work: str,
+    composer: str,
+    album: str,
+    title: str,
+    part: str | None,
+    *,
+    work_track_count: int = 1,
+) -> bool:
+    wn = strip_accents_lower(work)
+    cn = strip_accents_lower(composer)
+    an = strip_accents_lower(album)
+    if not wn:
+        return False
+    # Exact match with album title on a single-track compilation entry (never on multi-movement symphonies/sonatas!)
+    if (
+        work_track_count == 1
+        and an
+        and wn == an
+        and part
+        and strip_accents_lower(part) == strip_accents_lower(title)
+        and not _POLISH_CLASSICAL_FORM_RE.search(work)
+    ):
+        return True
+    # Composer name written into WORK (never match East Asian works like 中阮協奏曲)
+    if cn and not CJK_KANA_RE.search(work):
+        w_toks = wn.split()
+        c_toks = cn.split()
+        if wn == cn:
+            return True
+        if len(w_toks) <= 4 and len(wn) >= 6:
+            if wn in cn:
+                return True
+            # Full composer name with middle name (e.g. 'Igor Feodorovich Stravinsky' vs 'Igor Stravinsky')
+            if len(c_toks) >= 2 and all(tok in w_toks for tok in c_toks) and not _POLISH_CLASSICAL_FORM_RE.search(work):
+                return True
+    # Misparsed multi-composer prefix ending with middle initial 'V.' (e.g. 'Katherine Kennicott Davis, Henry' + '5. Onorati...')
+    if part and re.match(r"^5\.\s+", part) and ":" in title:
+        before_colon = title.split(":", 1)[0]
+        if re.search(r"\b[A-Z][a-z]+\s+V\.\s+[A-Z][a-z]+", before_colon) and work.strip() in before_colon and not _POLISH_CLASSICAL_FORM_RE.search(work):
+            return True
+    return False
+
+
+def _polish_classical_works_in_staging(
+    prop_conn: sqlite3.Connection,
+    orig_conn: sqlite3.Connection,
+    *,
+    preserve_nicknames: bool = True,
+) -> dict[str, int]:
+    """Reusable Wave 1 & 2 per-work classical tag normalizer over staged proposals.
+
+    Repairs high-impact Roon grouping defects and standardizes classical fields:
+      - Unifies within-disc split WORK strings (case, language, bare-prefix, catalog match)
+      - Repairs composer/album names mistakenly stored in WORK
+      - Unwraps leaked opus/suite prefixes and repairs truncated/credit-corrupted/shifted PARTs
+      - Consolidates fragmented 1-track Chopin Op. 28 Prélude works and truncated WORKs
+      - Cleans NBSP, double spaces, recording/remaster/live suffixes, and trailing dashes/attacca
+      - Preserves quoted nicknames from TITLE onto WORK/PART (when `preserve_nicknames=True`)
+      - Normalizes hyphen, space-only, tight-colon, and duplicated-prefix TITLEs to `WORK: PART`
+      - Keeps dual-compatible GROUPING, MOVEMENTNAME, MOVEMENTNUMBER, and MOVEMENTTOTAL in sync
+    """
+    albums = prop_conn.execute(
+        "SELECT source_album_id, dir_path, local_album, proposed_album FROM proposed_albums ORDER BY source_album_id"
+    ).fetchall()
+    if not albums:
+        return {"files_touched": 0, "tags_staged": 0, "albums_touched": 0}
+
+    # Preload current on-disk tags and file metadata from orig_conn
+    files_by_dir: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in orig_conn.execute(
+        """
+        SELECT id, dir_path, rel_path, abs_path, filename, file_size, mtime_ns, audio_format, codec
+        FROM files
+        WHERE is_audio = 1
+        ORDER BY rel_path
+        """
+    ):
+        files_by_dir[r[1]].append(
+            {
+                "id": r[0],
+                "dir_path": r[1],
+                "rel_path": r[2],
+                "abs_path": r[3],
+                "filename": r[4],
+                "file_size": r[5],
+                "mtime_ns": r[6],
+                "audio_format": r[7] or "",
+                "codec": r[8],
+            }
+        )
+
+    orig_tags_by_fid: dict[int, dict[str, str]] = defaultdict(dict)
+    orig_multival_by_fid: dict[int, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for r in orig_conn.execute(
+        "SELECT file_id, normalized_key, value_text FROM file_tags WHERE is_foreign = 0 ORDER BY tag_order"
+    ):
+        nk = (r[1] or "").lower()
+        if r[2] is not None:
+            orig_multival_by_fid[r[0]][nk].append(r[2])
+            if nk not in orig_tags_by_fid[r[0]]:
+                orig_tags_by_fid[r[0]][nk] = r[2]
+
+    staged_by_fid: dict[int, dict[str, tuple[str, str | None]]] = defaultdict(dict)
+    for r in prop_conn.execute(
+        "SELECT source_file_id, tag_key, action, COALESCE(reviewer_override, proposed_value) FROM proposed_file_tags"
+    ):
+        staged_by_fid[r[0]][r[1].upper()] = (r[2], r[3])
+
+    def _effective_tag(fid: int, key: str) -> str | None:
+        uk = key.upper()
+        st = staged_by_fid.get(fid, {}).get(uk)
+        if st is not None:
+            act, val = st
+            return None if act == "remove_noise" else val
+        return orig_tags_by_fid.get(fid, {}).get(key.lower())
+
+    def _stage_polish_op(
+        fmeta: dict[str, Any],
+        aid: int,
+        tag_key: str,
+        new_val: str | None,
+        reason: str,
+        *,
+        remove: bool = False,
+    ) -> bool:
+        uk = tag_key.upper()
+        orig_v = orig_tags_by_fid.get(fmeta["id"], {}).get(tag_key.lower())
+        if remove:
+            if orig_v is None:
+                # If an earlier pass staged an add, remove that staged row instead
+                if uk in staged_by_fid.get(fmeta["id"], {}):
+                    prop_conn.execute(
+                        "DELETE FROM proposed_file_tags WHERE source_file_id = ? AND tag_key = ?",
+                        (fmeta["id"], uk),
+                    )
+                    staged_by_fid[fmeta["id"]].pop(uk, None)
+                return False
+            action = "remove_noise"
+            prop_v = None
+        else:
+            if new_val is None or new_val == orig_v:
+                return False
+            action = "update" if orig_v is not None else "add"
+            prop_v = new_val
+
+        r_phase, t_cont = classify_file_rollout(fmeta["audio_format"], fmeta.get("codec"))
+        t_field = resolve_target_field(uk, t_cont)
+        prop_conn.execute(
+            """
+            INSERT OR REPLACE INTO proposed_file_tags (
+                source_file_id, source_album_id, rel_path, abs_path, file_size, mtime_ns,
+                audio_format, rollout_phase, target_container, target_field,
+                tag_key, action, current_value, proposed_value, change_reason,
+                source_provenance, confidence, requires_review, review_decision
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'classical_work_polish', 0.96, 1, 'pending')
+            """,
+            (
+                fmeta["id"],
+                aid,
+                fmeta["rel_path"],
+                fmeta["abs_path"],
+                fmeta["file_size"],
+                fmeta["mtime_ns"],
+                fmeta["audio_format"],
+                r_phase,
+                t_cont,
+                t_field,
+                uk,
+                action,
+                orig_v,
+                prop_v,
+                reason,
+            ),
+        )
+        staged_by_fid[fmeta["id"]][uk] = (action, prop_v)
+        return True
+
+    files_touched: set[int] = set()
+    albums_touched: set[int] = set()
+    tags_staged = 0
+
+    for alb_row in albums:
+        aid, dp, local_alb, prop_alb = alb_row[0], alb_row[1], alb_row[2], alb_row[3]
+        flist = files_by_dir.get(dp) or []
+        if not flist:
+            continue
+
+        # Sort numerically by (disc, track, filename)
+        def _sort_k(fm: dict[str, Any]) -> tuple[int, int, str]:
+            ds = _effective_tag(fm["id"], "DISCNUMBER") or "1"
+            ts = _effective_tag(fm["id"], "TRACKNUMBER") or "0"
+            d_i = _parse_leading_int(ds) or 1
+            t_i = _parse_leading_int(ts) or 0
+            return (d_i, t_i, fm["filename"])
+
+        ordered = sorted(flist, key=_sort_k)
+        records: list[dict[str, Any]] = []
+        for fm in ordered:
+            fid = fm["id"]
+            work = _effective_tag(fid, "WORK")
+            part = _effective_tag(fid, "PART")
+            section = _effective_tag(fid, "SECTION")
+            title = _effective_tag(fid, "TITLE")
+            composer = _effective_tag(fid, "COMPOSER") or ""
+            album = prop_alb or local_alb or _effective_tag(fid, "ALBUM") or ""
+            mvt_num = _effective_tag(fid, "MOVEMENTNUMBER")
+            mvt_tot = _effective_tag(fid, "MOVEMENTTOTAL")
+            mvt_name = _effective_tag(fid, "MOVEMENTNAME")
+            grouping = _effective_tag(fid, "GROUPING")
+            subtitle = _effective_tag(fid, "SUBTITLE")
+            orig_date = _effective_tag(fid, "ORIGINALDATE")
+            orig_album_tag = _effective_tag(fid, "ALBUM")
+            orig_artists = list(orig_multival_by_fid.get(fid, {}).get("artist", []))
+            orig_rec_date = _effective_tag(fid, "RECORDINGDATE")
+            orig_rec_loc = _effective_tag(fid, "RECORDINGLOCATION")
+            orig_live = _effective_tag(fid, "LIVE")
+            orig_discsub = _effective_tag(fid, "DISCSUBTITLE")
+            disc_num = _effective_tag(fid, "DISCNUMBER")
+            records.append(
+                {
+                    "meta": fm,
+                    "fid": fid,
+                    "composer": composer,
+                    "album": album,
+                    "orig_album_tag": orig_album_tag,
+                    "new_album_tag": None,
+                    "orig_artists": orig_artists,
+                    "new_artist": None,
+                    "subtitle": subtitle,
+                    "orig_date": orig_date,
+                    "orig_rec_date": orig_rec_date,
+                    "orig_rec_loc": orig_rec_loc,
+                    "orig_live": orig_live,
+                    "orig_discsub": orig_discsub,
+                    "disc_num": disc_num,
+                    "orig_title": title,
+                    "orig_work": work,
+                    "orig_section": section,
+                    "orig_part": part,
+                    "title": title,
+                    "work": work,
+                    "section": section,
+                    "part": part,
+                    "mvt_num": mvt_num,
+                    "mvt_tot": mvt_tot,
+                    "mvt_name": mvt_name,
+                    "grouping": grouping,
+                    "recorded_iso_date": None,
+                    "live_tag": None,
+                    "is_live_flag": False,
+                    "rec_location": None,
+                    "disc_subtitle": None,
+                    "add_arrangers": [],
+                    "clear_mvt_tags": False,
+                    "clear_section": False,
+                    "clear_mvt_total": False,
+                    "repaired": False,
+                    "force_title_sync": False,
+                    "reasons": [],
+                }
+            )
+
+        if not any(r["work"] for r in records):
+            continue
+
+        # --- Pass 0: Album/Credit hygiene across ALL tracks in classical dirs ---
+        for r in records:
+            # 0a. Clean double-parenthesized ALBUM suffixes like '((Heifetz Remastered))' / '((Remastered))'
+            oa = r["orig_album_tag"]
+            if oa and "((" in oa and "))" in oa:
+                cleaned_alb = re.sub(r"\s*\(\(([^()]+)\)\)", r" (\1)", oa).strip()
+                cleaned_alb = re.sub(r"\s{2,}", " ", cleaned_alb)
+                if cleaned_alb != oa:
+                    r["new_album_tag"] = cleaned_alb
+                    r["album"] = cleaned_alb
+
+            # 0b. Split unsplit hyphenated conductor-orchestra ARTIST ('Igor Stravinsky-The Columbia Symphony Orchestra')
+            if len(r["orig_artists"]) == 1 and r["orig_artists"][0] == "Igor Stravinsky-The Columbia Symphony Orchestra":
+                r["new_artist"] = "Igor Stravinsky; Columbia Symphony Orchestra"
+
+            # 0c. Normalize 'trad.' COMPOSER -> 'Traditional' & split comma-joined multi-composer string on Little Drummer Boy
+            if r["composer"] and re.fullmatch(r"trad\.?", r["composer"].strip(), re.I):
+                r["new_composer"] = "Traditional"
+                r["composer"] = "Traditional"
+            elif r["composer"] == "Katherine Kennicott Davis, Henry V. Onorati, Harry Simeone":
+                r["new_composer"] = "Katherine Kennicott Davis; Henry V. Onorati; Harry Simeone"
+                r["composer"] = r["new_composer"]
+
+            # 0d. Extract verified named arrangers/orchestrators/transcribers from explicit title/work/part/filename clauses
+            for src_txt in (r["orig_title"], r["orig_work"], r["orig_part"], r["meta"]["filename"]):
+                for arr_name in _extract_named_arrangers(src_txt):
+                    if arr_name not in r["add_arrangers"]:
+                        r["add_arrangers"].append(arr_name)
+            # Known uncredited violin-and-piano transcription: Falla's Danse Espagnole (La vida breve) -> Fritz Kreisler
+            if (
+                "falla" in strip_accents_lower(r["composer"])
+                and r["orig_title"]
+                and "danse espagnole" in strip_accents_lower(r["orig_title"])
+                and "12 stradivari" in strip_accents_lower(r["album"])
+                and "Fritz Kreisler" not in r["add_arrangers"]
+            ):
+                r["add_arrangers"].append("Fritz Kreisler")
+
+            # 0e. Detect bracketed [Live] marker for native LIVE=1 tag (e.g. Piazzolla T02)
+            if r["orig_title"] and _POLISH_BRACKET_LIVE_RE.search(r["orig_title"]):
+                r["is_live_flag"] = True
+
+        work_counts_in_disc: Counter[str] = Counter(r["work"] for r in records if r["work"])
+
+        # --- Pass 1: Per-track structural & text hygiene ---
+        for r in records:
+            w, s, p, ti = r["work"], r["section"], r["part"], r["title"]
+            if not w:
+                continue
+
+            # 1a. Whitespace / NBSP cleanup
+            cw = _clean_classical_ws(w)
+            cs = _clean_classical_ws(s)
+            cp = _clean_classical_ws(p)
+            cti = _clean_classical_ws(ti)
+            if (cw, cs, cp, cti) != (w, s, p, ti):
+                w, s, p, ti = cw, cs, cp, cti
+                r["repaired"] = True
+                r["reasons"].append("whitespace/NBSP cleanup")
+
+            # 1a2. Strip doubled movement number prefix in PART (e.g. '2. 2, Andante rapsodico' -> '2. Andante rapsodico')
+            if p and _POLISH_DOUBLED_MVT_PREFIX_RE.match(p):
+                m_dm = _POLISH_DOUBLED_MVT_PREFIX_RE.match(p)
+                p = f"{m_dm.group(1)}. {m_dm.group(2).strip()}"
+                r["repaired"] = True
+                r["reasons"].append("removed doubled movement number prefix in PART")
+
+            # 1a3. Early canonicalization for Shostakovich Piano Concerto No. 1, Op. 35 (prevents within-disc work split!)
+            if (
+                "shostakovich" in strip_accents_lower(r["composer"])
+                and w
+                and (
+                    re.fullmatch(r"Concerto\s+for\s+piano,\s*trumpet\s*(?:&|and)\s*strings", w, re.I)
+                    or (
+                        re.search(r"\bNo\.?\s*1\b", w)
+                        and re.search(r"for\s+piano,\s*trumpet\s*(?:&|and)\s*strings", f"{w} {ti or ''}", re.I)
+                    )
+                )
+            ):
+                canon_sh1 = "Piano Concerto No. 1, for piano, trumpet & strings, in C minor, Op. 35"
+                if w != canon_sh1:
+                    w = canon_sh1
+                    r["repaired"] = True
+                    r["reasons"].append("aligned Shostakovich Op. 35 WORK with Roon canonical composition")
+
+            # 1a4. Correct Liszt organ variations catalog ID (S. 179 piano prelude -> S. 673 organ variations)
+            if (
+                "liszt" in strip_accents_lower(r["composer"])
+                and w == "Weinen, Klagen, Sorgen, Zagen, S. 179"
+                and any("organ" in a.lower() for a in r["orig_artists"])
+            ):
+                w = "Weinen, Klagen, Sorgen, Zagen, S. 673"
+                if ti == "Weinen, Klagen, Sorgen, Zagen, S. 179":
+                    ti = w
+                r["repaired"] = True
+                r["reasons"].append("corrected organ variations catalog number S. 179 -> S. 673")
+
+            # 1a5. Strip trailing composer surname on standalone WORK + redundant PART (e.g. Argerich Debut Recital)
+            comp_last_1a5 = strip_accents_lower(r["composer"]).split()[-1] if strip_accents_lower(r["composer"]) else ""
+            if (
+                w
+                and p
+                and comp_last_1a5
+                and len(comp_last_1a5) >= 4
+                and work_counts_in_disc[r["orig_work"]] == 1
+                and not _POLISH_MVT_START_RE.match(p)
+                and re.search(rf"\s+{re.escape(comp_last_1a5)}$", strip_accents_lower(w))
+            ):
+                w_base = re.sub(rf"\s+\S+$", "", w).strip()
+                w_base = re.sub(r"\b(No|Op|S|M)\.(\d)", r"\1. \2", w_base)
+                if SequenceMatcher(None, strip_accents_lower(w_base), strip_accents_lower(p)).ratio() >= 0.65:
+                    chosen_solo = p if len(p) >= len(w_base) else w_base
+                    w = chosen_solo
+                    ti = chosen_solo
+                    p = None
+                    r["clear_mvt_tags"] = True
+                    r["repaired"] = True
+                    r["reasons"].append("stripped trailing composer surname from standalone WORK and removed redundant PART")
+
+            # 1a6. Fix duplicated work title & missing dot on Brahms Op. 79 Rhapsodies ('No 1' -> 'No. 1')
+            if (
+                w
+                and p
+                and ti
+                and re.match(r"^No\s+(\d+)\b", p)
+                and re.search(r"Rhapsody\s+in\s+[A-G].*Rhapsody\s+in\s+[A-G]", ti, re.I)
+            ):
+                p = re.sub(r"^No\s+(\d+),?\s*", r"No. \1 ", p)
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("normalized movement prefix and deduplicated repeated work in TITLE")
+
+            # 1b. Truncated 'Moll N. ...' (Schumann Op. 54 on Pollini CD25) & garbled 'Konzert Fr'
+            if w and re.match(r"^Moll\s+(\d)\.\s+(.+)$", w) and "schumann" in strip_accents_lower(r["composer"]):
+                m_moll = re.match(r"^Moll\s+(\d)\.\s+(.+)$", w)
+                n_str = m_moll.group(1)
+                mvt_map = {
+                    "1": "1. Allegro affettuoso",
+                    "2": "2. Intermezzo: Andantino grazioso",
+                    "3": "3. Allegro vivace",
+                }
+                w = "Piano Concerto in A minor, Op. 54"
+                p = mvt_map.get(n_str, f"{n_str}. {m_moll.group(2).strip()}")
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("repaired truncated Schumann concerto WORK/PART")
+            elif w and re.match(r"^Konzert\s+Fr\s+Klavier\s+U\.\s*Orch\.\s*Op\.?\s*42$", w, re.I):
+                w = "Piano Concerto, Op. 42"
+                if "schumann" in strip_accents_lower(r["composer"]):
+                    r["new_composer"] = "Arnold Schoenberg"
+                    r["composer"] = "Arnold Schoenberg"
+                    r["reasons"].append("fixed mistagged COMPOSER ('Robert Schumann' -> 'Arnold Schoenberg') on Op. 42")
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("repaired garbled Schoenberg Op. 42 WORK")
+
+            # 1b2. Strip 'trad.: ' composer prefix from standalone WORK & TITLE (e.g. 'trad.: What Child is this?')
+            if w and re.match(r"^trad\.?\s*:\s*(.+)$", w, re.I) and strip_accents_lower(r["composer"]) in {"trad", "trad.", "traditional"}:
+                clean_tr = re.sub(r"^trad\.?\s*:\s*", "", w, flags=re.I).strip()
+                w = clean_tr
+                if ti and re.match(r"^trad\.?\s*:\s*", ti, re.I):
+                    ti = re.sub(r"^trad\.?\s*:\s*", "", ti, flags=re.I).strip()
+                r["repaired"] = True
+                r["reasons"].append("stripped 'trad.:' composer prefix from WORK/TITLE")
+
+            # 1c. Dash-quote typo in WORK (e.g. 'Piano Sonata No.21 In C, Op.53 -"Waldstein"')
+            if w and ('-"' in w or "-'" in w):
+                w = re.sub(r'\s*-"([^"]+)"', r' "\1"', w)
+                w = re.sub(r"\s*-'([^']+)'", r' "\1"', w)
+                w = re.sub(r"\bNo\.(\d)", r"No. \1", w)
+                w = re.sub(r"\bOp\.(\d)", r"Op. \1", w)
+                r["repaired"] = True
+                r["reasons"].append("fixed dash-quote typo in WORK")
+
+            # 1d. Truncated bare 'Op.' at end of WORK (e.g. Horowitz Encores Schubert D 899 No. 3)
+            if w and re.search(r",\s*Op\.$", w) and ti and re.search(r"Op\.\s*90\b.*No\.\s*3\b.*D\.?\s*899", ti, re.I):
+                w = "4 Impromptus, Op. 90, D. 899"
+                p = "No. 3 in G-Flat Major"
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("repaired truncated 'Op.' WORK")
+
+            # 1e. Composer or album name written into WORK
+            if w and _is_composer_or_album_work(
+                w,
+                r["composer"],
+                r["album"],
+                ti or "",
+                p,
+                work_track_count=work_counts_in_disc[r["orig_work"]],
+            ):
+                # Sub-case: Stravinsky Petrouchka ('1. Petrouchka / Tableau I - ...')
+                m_pet = re.match(r"^(\d+)\.\s*Petrouchka\s*/\s*(Tableau\s+[IVX]+)\s*[-–—]\s*(.+)$", p or "", re.I)
+                if m_pet:
+                    w = "Petrushka"
+                    p = f"{m_pet.group(1)}. {m_pet.group(2)}: {m_pet.group(3).strip()}"
+                    r["repaired"] = True
+                    r["force_title_sync"] = True
+                    r["reasons"].append("repaired composer-as-WORK on Petrushka")
+                else:
+                    # Standalone piece (e.g. Johann Johannsson x30, Let It Snow tracks 3,4,7,10,11,13,16)
+                    clean_piece = ti or p or w
+                    if ":" in clean_piece:
+                        lhs_c, rhs_c = clean_piece.split(":", 1)
+                        # Strip leading composer prefix when it matches WORK or composer
+                        if (
+                            strip_accents_lower(w) in strip_accents_lower(lhs_c)
+                            or (r["composer"] and strip_accents_lower(r["composer"]) in strip_accents_lower(lhs_c))
+                            or re.search(r"\bV\.\s+Onorati\b", lhs_c)
+                        ):
+                            clean_piece = rhs_c.strip()
+                    clean_piece = _clean_classical_ws(clean_piece) or clean_piece
+                    w = clean_piece
+                    ti = clean_piece
+                    p = None
+                    s = None
+                    r["clear_mvt_tags"] = True
+                    r["clear_section"] = True
+                    r["repaired"] = True
+                    r["reasons"].append("repaired composer/album-as-WORK to standalone work")
+
+            # 1f. Leaked opus/count prefix in PART (Blue Hour Mendelssohn Songs without Words)
+            if p and s and _POLISH_SONGS_LEAK_RE.match(p):
+                m_sl = _POLISH_SONGS_LEAK_RE.match(p)
+                op_tok = re.sub(r"\bOp\.(\d)", r"Op. \1", m_sl.group(1))
+                rest_no = m_sl.group(2).strip()
+                piece_num = m_sl.group(3)
+                # Normalize 'No. 6 Allegretto...' -> 'No. 6, Allegretto...'
+                rest_no = re.sub(r"^(No\.?\s*\d+)\s+(?=[A-Za-zÀ-ÿ])", r"\1, ", rest_no)
+                w = f"{w}, {s}, {op_tok}"
+                s = None
+                p = _clean_classical_ws(rest_no)
+                r["mvt_num"] = piece_num
+                r["clear_section"] = True
+                r["clear_mvt_total"] = True
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("unwrapped leaked opus prefix from PART")
+
+            # 1g. Repeated suite wrapper in PART (Karajan Scheherazade)
+            if p and _POLISH_SCHEHERAZADE_PART_RE.match(p):
+                m_sc = _POLISH_SCHEHERAZADE_PART_RE.match(p)
+                p = f"{m_sc.group(1)}. {m_sc.group(2).strip()}"
+                r["mvt_num"] = m_sc.group(1)
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("unwrapped repeated suite wrapper from PART")
+
+            # 1h. Credit-corrupted PART ('1. Revised by Henryk Szeryng') — preserve editor in ARRANGER
+            if p and _POLISH_CREDIT_PART_RE.match(p) and ti:
+                m_cr = _POLISH_CREDIT_PART_RE.match(p)
+                editor_name = _clean_classical_ws(m_cr.group(1)) if m_cr else None
+                m_lead = re.match(r"^(\d+)\.\s+", p)
+                mvt_txt = _extract_title_movement_text(ti, r["composer"])
+                _, bare_mvt = _strip_leading_mvt_marker(mvt_txt)
+                if bare_mvt and not _POLISH_CREDIT_PART_RE.match(bare_mvt):
+                    p = f"{m_lead.group(1)}. {bare_mvt}" if m_lead else bare_mvt
+                    if editor_name and editor_name not in r["add_arrangers"]:
+                        r["add_arrangers"].append(editor_name)
+                    r["repaired"] = True
+                    r["reasons"].append("restored movement PART corrupted by editor credit")
+
+            # 1i. Truncated ellipsis PART ('1. Allegro Ma Non ...', 'No. 1, Allegro maestoso...')
+            if p and p.rstrip().endswith("...") and ti and ("..." not in ti and "…" not in ti):
+                mvt_txt = _extract_title_movement_text(ti, r["composer"])
+                _, bare_mvt = _strip_leading_mvt_marker(mvt_txt)
+                if bare_mvt:
+                    m_ar = re.match(r"^(\d+)\.\s+", p)
+                    m_no = re.match(r"^(No\.?\s*\d+[\.,])\s+", p, re.I)
+                    if m_ar:
+                        p = f"{m_ar.group(1)}. {bare_mvt}"
+                    elif m_no:
+                        p = f"{m_no.group(1)} {bare_mvt}"
+                    else:
+                        p = bare_mvt
+                    r["repaired"] = True
+                    r["force_title_sync"] = True
+                    r["reasons"].append("restored truncated ellipsis PART from TITLE")
+
+            # 1j. Truncated trailing-dash PART missing tempo phrase present in TITLE (e.g. Shostakovich T2 '2. Lento - Piu Mosso -')
+            if p and re.search(r"[-–—]\s*$", p) and ti:
+                mvt_txt = _extract_title_movement_text(ti, r["composer"])
+                _, bare_ti = _strip_leading_mvt_marker(mvt_txt)
+                _, bare_p = _strip_leading_mvt_marker(_clean_part_trailing(p) or "")
+                if bare_ti and bare_p and len(bare_ti) > len(bare_p) + 4 and strip_accents_lower(bare_ti).startswith(strip_accents_lower(bare_p)):
+                    m_ar = re.match(r"^(\d+)\.\s+", p)
+                    p = f"{m_ar.group(1)}. {bare_ti}" if m_ar else bare_ti
+                    r["repaired"] = True
+                    r["force_title_sync"] = True
+                    r["reasons"].append("restored truncated trailing-dash PART from TITLE")
+
+            # 1k. Preserve exact recording dates & live/venue markers before stripping edition noise from WORK/PART
+            for src_txt in (ti, w, p):
+                if not r["recorded_iso_date"]:
+                    r["recorded_iso_date"] = _extract_recorded_iso_date(src_txt)
+                if not r["live_tag"]:
+                    r["live_tag"] = _extract_live_tag(src_txt)
+            if r["live_tag"]:
+                r["is_live_flag"] = True
+                loc_s, yr_s = _extract_live_location_and_year(r["live_tag"])
+                if loc_s:
+                    r["rec_location"] = loc_s
+                if yr_s and not r["recorded_iso_date"]:
+                    r["recorded_iso_date"] = yr_s
+            orig_part_had_live = bool(p and re.search(r"\(\s*Live\s*\)\s*$", p, re.I))
+            is_mixed_live_album = not re.search(r"\blive\b", r["album"], re.I)
+            nw = _strip_edition_noise(w)
+            np = _strip_edition_noise(p)
+            # Keep '(Live)' visible on PART for mixed studio/live albums so Roon's multi-part album UI doesn't hide it
+            if orig_part_had_live and is_mixed_live_album and np and not re.search(r"\(\s*Live\s*\)\s*$", np, re.I):
+                np = f"{np} (Live)"
+            if nw != w:
+                w = nw
+                r["repaired"] = True
+                r["reasons"].append("stripped recording/remaster/live noise from WORK")
+            if np != p:
+                p = np
+                r["repaired"] = True
+                r["reasons"].append("stripped recording/remaster/live noise from PART")
+
+            # 1l. Strip trailing dashes / attacca / attaca typos from PART (and trailing bare dash from TITLE)
+            if p:
+                had_bare_dash_p = bool(_POLISH_TRAILING_BARE_DASH_RE.search(p) and not _POLISH_TRAILING_ATTACCA_RE.search(p))
+                np2 = _clean_part_trailing(p)
+                if np2 != p:
+                    p = np2
+                    r["repaired"] = True
+                    r["reasons"].append("cleaned trailing dash/attacca in PART")
+                    if had_bare_dash_p and ti and _POLISH_TRAILING_BARE_DASH_RE.search(ti):
+                        ti = _POLISH_TRAILING_BARE_DASH_RE.sub("", ti).strip()
+
+            # 1m. Preserve missing quoted nicknames from TITLE (when requested)
+            if preserve_nicknames and ti and w:
+                w_nick, p_nick, did_nick = _inject_missing_nickname(ti, w, p)
+                if did_nick:
+                    w, p = w_nick, p_nick
+                    r["repaired"] = True
+                    r["reasons"].append("preserved nickname from TITLE")
+
+            r["work"], r["section"], r["part"], r["title"] = w, s, p, ti
+
+        # --- Pass 2: Within-disc work grouping, shifted-PART repair & cycle consolidation ---
+
+        # 2a. Consolidate fragmented 1-track Chopin Op. 28 Préludes (e.g. Pollini CD07)
+        i = 0
+        while i < len(records):
+            if records[i]["work"] and _POLISH_PRELUDE_OP28_RE.match(records[i]["work"]):
+                j = i
+                while j < len(records) and records[j]["work"] and _POLISH_PRELUDE_OP28_RE.match(records[j]["work"]):
+                    j += 1
+                if j - i >= 4:
+                    tot_run = j - i
+                    for k_idx in range(i, j):
+                        rec = records[k_idx]
+                        m_p = _POLISH_PRELUDE_OP28_RE.match(rec["work"])
+                        pnum = m_p.group(1)
+                        key_txt = m_p.group(2).strip()
+                        tempo = (rec["part"] or "").strip()
+                        rec["work"] = "24 Préludes, Op. 28"
+                        rec["part"] = f"No. {pnum} in {key_txt}. {tempo}" if tempo else f"No. {pnum} in {key_txt}"
+                        rec["mvt_num"] = pnum
+                        rec["mvt_tot"] = str(tot_run)
+                        rec["repaired"] = True
+                        rec["force_title_sync"] = True
+                        rec["reasons"].append("consolidated fragmented Op. 28 Préludes into unified WORK")
+                i = j
+            else:
+                i += 1
+
+        # 2b. Fix single-track vague WORK='Preludes' with full work+tempo in PART (Yundi Li T26)
+        for r in records:
+            if r["work"] == "Preludes" and r["part"] and re.match(r"^(Prelude\s+in\s+[^\.]+)\.\s+(.+)$", r["part"]):
+                m_pr = re.match(r"^(Prelude\s+in\s+[^\.]+)\.\s+(.+)$", r["part"])
+                r["work"] = m_pr.group(1).strip()
+                r["part"] = m_pr.group(2).strip()
+                r["repaired"] = True
+                r["force_title_sync"] = True
+                r["reasons"].append("repaired vague WORK='Preludes'")
+
+        # 2c. Enrich Gould Brahms Op. 117 PARTs with tempo from TITLE when sibling tracks carry tempo
+        if any(r["work"] == "Intermezzi, Op. 117" for r in records) and any(
+            (r["work"] or "").startswith("Intermezzo No.") for r in records
+        ):
+            for r in records:
+                if r["work"] == "Intermezzi, Op. 117" and r["part"] and r["title"] and " - " in r["title"]:
+                    tempo = _strip_edition_noise(r["title"].split(" - ", 1)[1].strip())
+                    if tempo and strip_accents_lower(tempo) not in strip_accents_lower(r["part"]):
+                        r["part"] = f"{r['part']}. {tempo}"
+                        r["repaired"] = True
+                        r["force_title_sync"] = True
+                        r["reasons"].append("restored tempo from TITLE on Op. 117 PART")
+
+        # 2d. Align Ysaÿe Op. 27 sonatas (all 6) to Roon's canonical 'Sonata for violin solo No. X ..., Op. 27/X'
+        _YSAYE_CANON = {
+            "1": "Sonata for violin solo No. 1 in G minor, Op. 27/1",
+            "2": 'Sonata for violin solo No. 2 in A minor ("Obsession"), Op. 27/2',
+            "3": 'Sonata for violin solo No. 3 in D minor ("Ballade"), Op. 27/3',
+            "4": "Sonata for violin solo No. 4 in E minor, Op. 27/4",
+            "5": "Sonata for violin solo No. 5 in G major, Op. 27/5",
+            "6": "Sonata for violin solo No. 6 in E major, Op. 27/6",
+        }
+        has_ysaye_cycle = any(
+            r["work"] and re.match(r"^Six\s+Sonatas\s+for\s+Violin\s+Solo,?\s*Op\.?\s*27\b", r["work"], re.I)
+            for r in records
+        )
+        if has_ysaye_cycle:
+            for r in records:
+                if not r["work"] or not re.match(r"^Six\s+Sonatas\s+for\s+Violin\s+Solo,?\s*Op\.?\s*27\b", r["work"], re.I):
+                    continue
+                m_w = re.search(r":\s*Sonata\s+No\.?\s*([1-6])\b", r["work"], re.I)
+                m_p = re.match(r"^Sonata\s+No\.?\s*([1-6])\b", r["part"] or "", re.I)
+                if m_w and m_w.group(1) in _YSAYE_CANON:
+                    r["work"] = _YSAYE_CANON[m_w.group(1)]
+                    r["repaired"] = True
+                    r["force_title_sync"] = True
+                    r["reasons"].append("aligned Ysaÿe Op. 27 WORK with Roon canonical composition")
+                elif m_p and m_p.group(1) in _YSAYE_CANON:
+                    canon_w = _YSAYE_CANON[m_p.group(1)]
+                    r["work"] = canon_w
+                    r["title"] = canon_w
+                    r["part"] = None
+                    r["clear_mvt_tags"] = True
+                    r["repaired"] = True
+                    r["reasons"].append("aligned single-movement Ysaÿe Op. 27 sonata with Roon canonical composition")
+
+        # 2e. Unify within-disc split WORKs (case-only, bare-prefix drop, same catalog ID, German/English split)
+        def _build_runs(recs: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+            out_runs: list[list[dict[str, Any]]] = []
+            for rec in recs:
+                if not rec["work"]:
+                    continue
+                if out_runs and out_runs[-1][0]["work"] == rec["work"]:
+                    out_runs[-1].append(rec)
+                else:
+                    out_runs.append([rec])
+            return out_runs
+
+        changed_split = True
+        while changed_split:
+            changed_split = False
+            runs = _build_runs(records)
+            for idx in range(len(runs) - 1):
+                ra, rb = runs[idx], runs[idx + 1]
+                wa, wb = ra[0]["work"], rb[0]["work"]
+                comp_a = strip_accents_lower(ra[0]["composer"]).split()[-1] if strip_accents_lower(ra[0]["composer"]) else ""
+                comp_b = strip_accents_lower(rb[0]["composer"]).split()[-1] if strip_accents_lower(rb[0]["composer"]) else ""
+                if not comp_a or comp_a != comp_b:
+                    continue
+                if "WoO 6" in wa or "WoO 6" in wb:
+                    continue
+                # Never merge distinct numbered pieces in an opus (e.g., Op. 27 No. 1 vs Op. 27 No. 2)
+                na = re.search(r"\bNo\.?\s*(\d+)", wa, re.I)
+                nb = re.search(r"\bNo\.?\s*(\d+)", wb, re.I)
+                if na and nb and na.group(1) != nb.group(1):
+                    continue
+                ca, cb = _polish_cat_tokens(wa), _polish_cat_tokens(wb)
+                wan, wbn = strip_accents_lower(wa), strip_accents_lower(wb)
+
+                is_case_split = wan == wbn and wa != wb
+                is_prefix_split = (
+                    len(wan) >= 7
+                    and len(wbn) >= 7
+                    and (wan.startswith(wbn) or wbn.startswith(wan))
+                    and ":" not in wa
+                    and ":" not in wb
+                )
+                is_cat_split = bool(ca and cb and (ca & cb))
+                if not (is_case_split or is_prefix_split or is_cat_split):
+                    continue
+
+                # Choose canonical target between wa and wb:
+                # 1. Prefer English over German ('Konzert für...' vs 'Piano Concerto...')
+                a_de = bool(re.match(r"^(?:Konzert|Klaviersonate|Sinfonie)\b", wa, re.I))
+                b_de = bool(re.match(r"^(?:Konzert|Klaviersonate|Sinfonie)\b", wb, re.I))
+                if a_de != b_de:
+                    chosen = wb if a_de else wa
+                elif len(ra) != len(rb):
+                    # Prefer majority run (or longer descriptive title if equal / bare-prefix)
+                    if is_prefix_split and min(len(wa), len(wb)) <= 14:
+                        chosen = wa if len(wa) >= len(wb) else wb
+                    else:
+                        chosen = wa if len(ra) > len(rb) else wb
+                else:
+                    chosen = wa if len(wa) >= len(wb) else wb
+
+                # Check if there's a 3rd run matching chosen right after rb (sandwiched outlier — same language only!)
+                if a_de == b_de and idx + 2 < len(runs) and runs[idx + 2][0]["work"] == wa and len(rb) == 1:
+                    chosen = wa
+
+                for rec in ra + rb:
+                    if rec["work"] != chosen:
+                        old_w = rec["work"]
+                        rec["work"] = chosen
+                        rec["repaired"] = True
+                        rec["reasons"].append(f"unified within-disc split WORK ({old_w!r} -> {chosen!r})")
+                        # Pollini CD34 T2 ('Préludes' -> 'Préludes (12) for piano, Book I, L. 117'): match 'No. 2, "Voiles"'
+                        if (
+                            old_w == "Préludes"
+                            and "Book I" in chosen
+                            and rec["part"]
+                            and re.match(r"^Voiles\b", rec["part"])
+                        ):
+                            rec["part"] = 'No. 2, "Voiles"'
+                changed_split = True
+                break
+
+        # Also align German WORK when sibling work on same disc was unified to English & TITLE is English (Argerich Ravel M. 83)
+        # And align Debussy 'Préludes, 2e Livre' to Roon canonical 'Préludes (12) for piano, Book II, CD 131 (L. 123)'
+        for run in _build_runs(records):
+            w0 = run[0]["work"]
+            if (
+                re.match(r"^Konzert\s+für\s+Klavier\s+und\s+Orchester\s+G-dur$", w0, re.I)
+                and run[0]["title"]
+                and re.match(r"^Piano Concerto in G Major,\s*M\.\s*83\b", run[0]["title"])
+            ):
+                for rec in run:
+                    rec["work"] = "Piano Concerto in G Major, M. 83"
+                    rec["repaired"] = True
+                    rec["reasons"].append("aligned German WORK to English TITLE on mixed-language disc")
+            elif w0 == "Préludes, 2e Livre" and "debussy" in strip_accents_lower(run[0]["composer"]):
+                for rec in run:
+                    rec["work"] = "Préludes (12) for piano, Book II, CD 131 (L. 123)"
+                    if rec["section"] and re.match(r"^Book\s+II$", rec["section"], re.I):
+                        rec["section"] = None
+                        rec["clear_section"] = True
+                    rec["repaired"] = True
+                    rec["force_title_sync"] = True
+                    rec["reasons"].append("aligned Debussy Book II WORK with Roon canonical composition")
+
+        # 2f. Shifted Baroque/Classical dance movement recovery (e.g. Argerich Bach Partita No. 2 BWV 826)
+        for run in _build_runs(records):
+            if len(run) < 3 or not all(rec["part"] and rec["title"] for rec in run):
+                continue
+            conflicts = 0
+            for rec in run:
+                t_mvt = _extract_title_movement_text(rec["title"])
+                mt = _POLISH_BAROQUE_MVT_RE.search(t_mvt)
+                mp = _POLISH_BAROQUE_MVT_RE.search(rec["part"])
+                if mt and mp and strip_accents_lower(mt.group(1))[:5] != strip_accents_lower(mp.group(1))[:5]:
+                    conflicts += 1
+            if conflicts >= 3:
+                for idx_m, rec in enumerate(run, start=1):
+                    t_mvt = _extract_title_movement_text(rec["title"])
+                    _, bare = _strip_leading_mvt_marker(t_mvt)
+                    rec["part"] = f"{idx_m}. {bare}"
+                    rec["mvt_num"] = str(idx_m)
+                    rec["mvt_tot"] = str(len(run))
+                    rec["repaired"] = True
+                    rec["force_title_sync"] = True
+                    rec["reasons"].append("repaired shifted Baroque movement PART from TITLE")
+
+        # 2g. Fix Bach English Suite / Cello Suite combined-dance movement numbering gaps (1,2,3,4,6,7 -> 1..6) & Bourée typo
+        for run in _build_runs(records):
+            for rec in run:
+                if rec["part"] and "Bourée" in rec["part"]:
+                    rec["part"] = rec["part"].replace("Bourée", "Bourrée")
+                    rec["repaired"] = True
+                    rec["reasons"].append("fixed Bourrée spelling in PART")
+            # Only renumber skipped movement gaps on Baroque suites/partitas that combine a dance pair (e.g. Menuet 1 & 2, Bourrée 1/2)
+            has_combined_dance = any(
+                rec["part"] and re.search(r"\b(?:Menuet|Minuet|Bourr[eé]e|Gavotte)\s+(?:1\s*[&/]\s*2|I\s*[&/-]\s*II)", rec["part"], re.I)
+                for rec in run
+            )
+            if (
+                has_combined_dance
+                and re.search(r"\b(?:Suite|Partita)\b", run[0]["work"] or "", re.I)
+                and len(run) >= 2
+                and all(rec["part"] and re.match(r"^\d+\.\s+", rec["part"]) for rec in run)
+            ):
+                nums = [int(re.match(r"^(\d+)\.\s+", rec["part"]).group(1)) for rec in run]
+                if nums[0] == 1 and nums != list(range(1, len(run) + 1)) and len(set(nums)) == len(run):
+                    if max(nums) == len(run) + 1:
+                        for idx_m, rec in enumerate(run, start=1):
+                            bare = re.sub(r"^\d+\.\s+", "", rec["part"])
+                            rec["part"] = f"{idx_m}. {bare}"
+                            rec["mvt_num"] = str(idx_m)
+                            rec["mvt_tot"] = str(len(run))
+                            rec["repaired"] = True
+                            rec["reasons"].append("fixed skipped movement numbering in contiguous suite")
+
+        # 2g2. Number an isolated unnumbered interior movement (e.g. Marriner CD04 Shostakovich Op. 35 'Lento' -> '2. Lento')
+        for run in _build_runs(records):
+            if len(run) >= 3 and all(rec["part"] for rec in run):
+                numbered_slots = [
+                    int(m.group(1)) if (m := re.match(r"^(\d+)\.\s+", rec["part"])) else None
+                    for rec in run
+                ]
+                if numbered_slots.count(None) == 1:
+                    miss_i = numbered_slots.index(None)
+                    expected_nums = list(range(1, len(run) + 1))
+                    if all(
+                        (idx_n == miss_i) or (numbered_slots[idx_n] == expected_nums[idx_n])
+                        for idx_n in range(len(run))
+                    ):
+                        rec_m = run[miss_i]
+                        rec_m["part"] = f"{miss_i + 1}. {rec_m['part']}"
+                        rec_m["mvt_num"] = str(miss_i + 1)
+                        rec_m["mvt_tot"] = str(len(run))
+                        rec_m["repaired"] = True
+                        rec_m["reasons"].append("added missing interior movement number in PART")
+
+        # 2h. Propagate uniform exact per-disc recording date (YYYY-MM-DD) onto DISCSUBTITLE + RECORDINGDATE
+        #     on multi-disc recitals (e.g. Horowitz on Television CD 1 Jan 2 / CD 2 Feb 1, 1968)
+        exact_rec_dates = Counter(
+            r["recorded_iso_date"]
+            for r in records
+            if r["recorded_iso_date"] and re.match(r"^\d{4}-\d{2}-\d{2}$", r["recorded_iso_date"])
+        )
+        if len(exact_rec_dates) == 1:
+            iso_disc, cnt_iso = exact_rec_dates.most_common(1)[0]
+            is_multi_disc_dir = bool(
+                re.search(r"(?:^|/)(?:CD|Disc|Disk)\s*\d+$", dp, re.I)
+                or any((r["disc_num"] or "").strip() not in ("", "1", "01") for r in records)
+            )
+            if cnt_iso >= 3 and is_multi_disc_dir:
+                dsub = _format_recorded_disc_subtitle(iso_disc)
+                has_applause_or_recital = any(
+                    re.search(r"\b(?:applause|recital|television|live)\b", f"{r['album']} {r['orig_title'] or ''}", re.I)
+                    for r in records
+                )
+                for r in records:
+                    if dsub:
+                        r["disc_subtitle"] = dsub
+                    if not r["recorded_iso_date"]:
+                        r["recorded_iso_date"] = iso_disc
+                    if has_applause_or_recital:
+                        r["is_live_flag"] = True
+
+        # --- Pass 3: Lossless enrichment, work-consistent TITLE normalization & dual-schema tag sync ---
+        for run in _build_runs(records):
+            # Determine if ANY multi-part track in this work uses a Wave 1/2 defective TITLE separator
+            has_sep_defect = False
+            for rec in run:
+                if not rec["part"]:
+                    continue
+                sep = _classify_polish_title_sep(
+                    rec["title"], rec["work"], rec["part"], rec["section"], rec["composer"]
+                )
+                if sep in (
+                    "hyphen_work_part",
+                    "space_only_sep",
+                    "tight_colon_no_space",
+                    "duplicated_composer_prefix",
+                    "composer_prefix_plus_hyphen",
+                ):
+                    has_sep_defect = True
+                    break
+
+            # Also activate runs that have a known missing Piano Sonata number (e.g. Pollini CD59),
+            # known classical typo, or Debussy Book I No. 10 missing tempo 'Profondément calme'
+            has_known_fix = any(
+                (
+                    rec["work"]
+                    and rec["orig_title"]
+                    and re.match(r"^Piano\s+Sonata\s+in\s+[A-G]", rec["work"], re.I)
+                    and re.search(r"\bPiano\s+Sonata\s+no\.?\s*\d{1,2}\b", rec["orig_title"], re.I)
+                )
+                or (
+                    rec["part"]
+                    and rec["orig_title"]
+                    and "cathedrale engloutie" in strip_accents_lower(rec["part"])
+                    and "profondement calme" in strip_accents_lower(rec["orig_title"])
+                    and "profondement calme" not in strip_accents_lower(rec["part"])
+                )
+                or any(
+                    bad_s in (rec["work"] or "") or bad_s in (rec["part"] or "") or bad_s in (rec["orig_title"] or "")
+                    for bad_s, _ in _POLISH_TYPO_FIXES
+                )
+                for rec in run
+            )
+            run_active = has_sep_defect or has_known_fix or any(x["repaired"] or x["force_title_sync"] for x in run)
+
+            # 3a. Run-uniform lossless WORK enrichment from TITLE (missing catalog IDs / keys / instrumentation)
+            if run_active and any(x["part"] and x["orig_title"] for x in run):
+                base_w = run[0]["work"]
+                enriched_w = base_w
+                enriched_reasons: list[str] = []
+                enriched_section: str | None = None
+                for rec in run:
+                    if not rec["orig_title"] or not rec["part"]:
+                        continue
+                    t_wp, _ = _extract_title_work_and_movement(rec["orig_title"], rec["composer"])
+                    if t_wp:
+                        ew, esec, ereasons = _enrich_work_from_title(
+                            enriched_w, t_wp, has_subtitle=bool(rec["subtitle"])
+                        )
+                        if ew != enriched_w:
+                            enriched_w = ew
+                            enriched_reasons.extend(ereasons)
+                        if esec and not enriched_section:
+                            enriched_section = esec
+                if enriched_w != base_w:
+                    for rec in run:
+                        rec["work"] = enriched_w
+                        rec["repaired"] = True
+                        rec["reasons"].extend(enriched_reasons)
+                if enriched_section:
+                    for rec in run:
+                        if not rec["section"]:
+                            rec["section"] = enriched_section
+                            rec["repaired"] = True
+                            rec["reasons"].append("preserved part/section from TITLE")
+
+            for idx_m, rec in enumerate(run, start=1):
+                w, s, p, ti = rec["work"], rec["section"], rec["part"], rec["title"]
+                extra_title_subtitle: str | None = None
+
+                # 3b. Lossless typo/diacritic repair + truncated-PART enrichment before syncing to TITLE
+                if run_active and not rec["clear_mvt_tags"]:
+                    # Fix known classical typos & restore diacritics from TITLE FIRST (so downstream checks see clean text)
+                    fw, fp, fixed_typo = _fix_known_classical_typos(w, p, rec["orig_title"])
+                    if fixed_typo:
+                        if fw != w:
+                            w = fw
+                            rec["work"] = w
+                        if fp != p:
+                            p = fp
+                            rec["part"] = p
+                        rec["repaired"] = True
+                        rec["reasons"].append("fixed classical spelling/diacritics in WORK/PART")
+                    if p and rec["orig_title"]:
+                        _, t_mvt = _extract_title_work_and_movement(rec["orig_title"], rec["composer"])
+                        ep, sub_fr, p_reasons = _enrich_truncated_part_from_title(p, t_mvt, w, rec["orig_title"])
+                        if ep != p:
+                            p = ep
+                            rec["part"] = p
+                            rec["repaired"] = True
+                            rec["reasons"].extend(p_reasons)
+                        if sub_fr:
+                            extra_title_subtitle = sub_fr
+                    # Re-run diacritic/typo check if PART was enriched from TITLE
+                    fw2, fp2, fixed_typo2 = _fix_known_classical_typos(w, p, rec["orig_title"])
+                    if fixed_typo2:
+                        if fw2 != w:
+                            w = fw2
+                            rec["work"] = w
+                        if fp2 != p:
+                            p = fp2
+                            rec["part"] = p
+                        rec["repaired"] = True
+                        rec["reasons"].append("fixed classical spelling/diacritics in WORK/PART")
+                    # Also repair explicit classical typos directly inside TITLE if TITLE isn't rebuilt below
+                    if rec["title"]:
+                        fixed_ti = rec["title"]
+                        for bad_s, good_s in _POLISH_TYPO_FIXES:
+                            if bad_s in fixed_ti:
+                                fixed_ti = fixed_ti.replace(bad_s, good_s)
+                        if fixed_ti != rec["title"]:
+                            rec["title"] = fixed_ti
+                            rec["repaired"] = True
+                            rec["reasons"].append("fixed classical spelling/diacritics in TITLE")
+
+                # 3c. Compute lossless target TITLE (preserving arrangements/editions/dedications/live markers)
+                want_live_on_title = bool(
+                    rec["live_tag"]
+                    and (len(rec["live_tag"]) > 4 or not re.search(r"\blive\b", rec["album"], re.I))
+                )
+                if p:
+                    title_has_noise = bool(
+                        ti
+                        and (
+                            _POLISH_EDITION_NOISE_RE.search(ti)
+                            or "  " in ti
+                            or "\xa0" in ti
+                            or "attaca" in ti.lower()
+                        )
+                    )
+                    if has_sep_defect or rec["force_title_sync"] or (rec["repaired"] and title_has_noise):
+                        work_quals, tail_quals = _extract_missing_qualifiers(rec["orig_title"], w, p, rec["composer"])
+                        title_work = f"{w} {' '.join(work_quals)}" if work_quals else w
+                        canonical_title = f"{title_work} — {s}: {p}" if s else f"{title_work}: {p}"
+                        if extra_title_subtitle and strip_accents_lower(extra_title_subtitle) not in strip_accents_lower(canonical_title):
+                            canonical_title = f"{canonical_title} {extra_title_subtitle}"
+                        if tail_quals:
+                            canonical_title = f"{canonical_title} {' '.join(tail_quals)}"
+                        if want_live_on_title and f"({rec['live_tag']})" not in canonical_title:
+                            canonical_title = f"{canonical_title} ({rec['live_tag']})"
+                        rec["title"] = canonical_title
+                else:
+                    # Standalone track: clean edition noise/double spaces if WORK was cleaned, preserving live marker if needed
+                    if rec["repaired"] and ti and (_POLISH_EDITION_NOISE_RE.search(ti) or "  " in ti or "\xa0" in ti):
+                        clean_ti = _strip_edition_noise(ti) or ti
+                        if want_live_on_title and f"({rec['live_tag']})" not in clean_ti:
+                            clean_ti = f"{clean_ti} ({rec['live_tag']})"
+                        rec["title"] = clean_ti
+
+                # Sync GROUPING, SECTION, and Apple/Picard MOVEMENT* tags
+                reason_str = "; ".join(dict.fromkeys(rec["reasons"])) or "Wave 2 classical WORK: PART title normalization"
+                fm = rec["meta"]
+
+                if rec["clear_mvt_tags"]:
+                    for dk in ("PART", "MOVEMENTNAME", "MOVEMENTNUMBER", "MOVEMENTTOTAL"):
+                        if _stage_polish_op(fm, aid, dk, None, reason_str, remove=True):
+                            tags_staged += 1
+                            files_touched.add(rec["fid"])
+                            albums_touched.add(aid)
+                if rec["clear_section"]:
+                    if _stage_polish_op(fm, aid, "SECTION", None, reason_str, remove=True):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+                elif s and s != rec["orig_section"]:
+                    if _stage_polish_op(fm, aid, "SECTION", s, reason_str):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+                if rec["clear_mvt_total"]:
+                    if _stage_polish_op(fm, aid, "MOVEMENTTOTAL", None, reason_str, remove=True):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+                if w != rec["orig_work"]:
+                    if _stage_polish_op(fm, aid, "WORK", w, reason_str):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+                new_grp = f"{w} — {s}" if (w and s) else w
+                if new_grp and new_grp != rec["grouping"] and (rec["repaired"] or rec["clear_section"]):
+                    if _stage_polish_op(fm, aid, "GROUPING", new_grp, reason_str):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+                if not rec["clear_mvt_tags"] and p != rec["orig_part"]:
+                    if _stage_polish_op(fm, aid, "PART", p, reason_str):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+                    # Keep Apple/Picard MOVEMENTNAME aligned with updated PART
+                    if p:
+                        m_ar_p = re.match(r"^(\d+)\.\s+(.+)$", p)
+                        new_mvt_name = m_ar_p.group(2).strip() if m_ar_p else p
+                        if s and not new_mvt_name.lower().startswith(s.lower()):
+                            new_mvt_name = f"{s}: {new_mvt_name}"
+                        if _stage_polish_op(fm, aid, "MOVEMENTNAME", new_mvt_name, reason_str):
+                            tags_staged += 1
+                            files_touched.add(rec["fid"])
+                            albums_touched.add(aid)
+
+                if not rec["clear_mvt_tags"] and rec["repaired"]:
+                    # Recompute movement number/total if this run was unified or renumbered
+                    want_mn = rec["mvt_num"]
+                    want_mt = rec["mvt_tot"]
+                    if len(run) > 1 and all(x["part"] for x in run) and not rec["clear_mvt_total"]:
+                        if want_mn is None:
+                            m_ar_p = re.match(r"^(\d+)\.\s+", p or "")
+                            want_mn = m_ar_p.group(1) if m_ar_p else str(idx_m)
+                        if want_mt is None or int(_parse_leading_int(want_mt) or 0) < len(run):
+                            want_mt = str(len(run))
+                    if want_mn is not None:
+                        if _stage_polish_op(fm, aid, "MOVEMENTNUMBER", str(want_mn), reason_str):
+                            tags_staged += 1
+                            files_touched.add(rec["fid"])
+                            albums_touched.add(aid)
+                    if want_mt is not None and not rec["clear_mvt_total"]:
+                        if _stage_polish_op(fm, aid, "MOVEMENTTOTAL", str(want_mt), reason_str):
+                            tags_staged += 1
+                            files_touched.add(rec["fid"])
+                            albums_touched.add(aid)
+
+                if rec["title"] != rec["orig_title"]:
+                    if _stage_polish_op(fm, aid, "TITLE", rec["title"], reason_str):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+        # --- Pass 4: Stage album/disc/credit & Roon-native recording/live tags across ALL tracks on the disc ---
+        new_album_for_summary: str | None = None
+        for rec in records:
+            fm = rec["meta"]
+            r_reason = "; ".join(dict.fromkeys(rec["reasons"])) or "classical metadata polish"
+
+            # Double-paren ALBUM cleanup ('((Remastered))' -> '(Remastered)')
+            if rec["new_album_tag"]:
+                if _stage_polish_op(fm, aid, "ALBUM", rec["new_album_tag"], "cleaned doubled parentheses in ALBUM"):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+                    new_album_for_summary = rec["new_album_tag"]
+
+            # Unsplit conductor-orchestra ARTIST fix
+            if rec["new_artist"]:
+                if _stage_polish_op(fm, aid, "ARTIST", rec["new_artist"], "split combined conductor-orchestra ARTIST"):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+
+            # Fix mistagged / abbreviated / comma-joined COMPOSER
+            if rec.get("new_composer"):
+                comp_reason = r_reason if "COMPOSER" in r_reason else "normalized COMPOSER metadata"
+                if _stage_polish_op(fm, aid, "COMPOSER", rec["new_composer"], comp_reason):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+
+            # Populate structured ARRANGER credits (both relocated editor credits & explicit title arrangers)
+            if rec["add_arrangers"]:
+                existing_arr = list(orig_multival_by_fid.get(rec["fid"], {}).get("arranger", []))
+                merged_arr = dedup_preserve(existing_arr + rec["add_arrangers"])
+                arr_val = "; ".join(merged_arr)
+                if arr_val != "; ".join(existing_arr):
+                    if _stage_polish_op(fm, aid, "ARRANGER", arr_val, "populated structured ARRANGER credit"):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+            # Preserve exact recording dates in BOTH ORIGINALDATE and Roon-native RECORDINGDATE
+            if rec["recorded_iso_date"]:
+                iso_d = rec["recorded_iso_date"]
+                cur_od = (rec["orig_date"] or "").strip()
+                if not cur_od or (len(iso_d) > len(cur_od) and iso_d.startswith(cur_od[:4])):
+                    if _stage_polish_op(fm, aid, "ORIGINALDATE", iso_d, "preserved exact recording date in ORIGINALDATE"):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+                cur_rd = (rec["orig_rec_date"] or "").strip()
+                if not cur_rd or (len(iso_d) > len(cur_rd) and iso_d.startswith(cur_rd[:4])):
+                    if _stage_polish_op(fm, aid, "RECORDINGDATE", iso_d, "preserved exact recording date in Roon RECORDINGDATE"):
+                        tags_staged += 1
+                        files_touched.add(rec["fid"])
+                        albums_touched.add(aid)
+
+            # Roon-native RECORDINGLOCATION (e.g. Frankfurt, Vienna)
+            if rec["rec_location"] and not rec["orig_rec_loc"]:
+                if _stage_polish_op(fm, aid, "RECORDINGLOCATION", rec["rec_location"], "preserved live venue in Roon RECORDINGLOCATION"):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+
+            # Roon-native LIVE=1 flag
+            if rec["is_live_flag"] and not rec["orig_live"]:
+                if _stage_polish_op(fm, aid, "LIVE", "1", "preserved live performance indicator in Roon LIVE"):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+
+            # Roon-native DISCSUBTITLE for multi-disc dated recitals (e.g. Horowitz TV CD 1 / CD 2)
+            if rec["disc_subtitle"] and not rec["orig_discsub"]:
+                if _stage_polish_op(fm, aid, "DISCSUBTITLE", rec["disc_subtitle"], "preserved per-disc recording date in DISCSUBTITLE"):
+                    tags_staged += 1
+                    files_touched.add(rec["fid"])
+                    albums_touched.add(aid)
+
+        if new_album_for_summary:
+            prop_conn.execute(
+                "UPDATE proposed_albums SET proposed_album = ? WHERE source_album_id = ?",
+                (new_album_for_summary, aid),
+            )
+
+    for aid in albums_touched:
+        cnt = prop_conn.execute(
+            "SELECT COUNT(*) FROM proposed_file_tags WHERE source_album_id = ?",
+            (aid,),
+        ).fetchone()[0]
+        prop_conn.execute(
+            "UPDATE proposed_albums SET proposed_tag_change_count = ? WHERE source_album_id = ?",
+            (cnt, aid),
+        )
+    return {
+        "files_touched": len(files_touched),
+        "tags_staged": tags_staged,
+        "albums_touched": len(albums_touched),
+    }
+
+
 # ---------- Main Staging Builder ----------
 
-def build_staging_database(orig_db_path: Path, cache_db_path: Path, out_db_path: Path) -> None:
+def build_staging_database(
+    orig_db_path: Path,
+    cache_db_path: Path,
+    out_db_path: Path,
+    *,
+    polish_classical_works: bool = False,
+    preserve_nicknames: bool = True,
+) -> None:
     t0 = time.monotonic()
     orig_db_path = orig_db_path.expanduser().resolve()
     out_db_path = out_db_path.expanduser().resolve()
@@ -4686,6 +6762,15 @@ def build_staging_database(orig_db_path: Path, cache_db_path: Path, out_db_path:
         )
 
     _enforce_classical_movement_totals(dst, src)
+    if polish_classical_works:
+        p_stats = _polish_classical_works_in_staging(
+            dst, src, preserve_nicknames=preserve_nicknames
+        )
+        print(
+            f"Classical work polish staged {p_stats['tags_staged']} tag ops across "
+            f"{p_stats['files_touched']} files ({p_stats['albums_touched']} album dirs).",
+            flush=True,
+        )
     dst.commit()
     dst.execute("ANALYZE;")
     dst.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -4702,14 +6787,182 @@ def build_staging_database(orig_db_path: Path, cache_db_path: Path, out_db_path:
     print(f"Built linked staging database {out_db_path} in {time.monotonic()-t0:.2f}s (source DB untouched).", flush=True)
 
 
+def build_classical_polish_staging_database(
+    orig_db_path: Path,
+    out_db_path: Path,
+    *,
+    preserve_nicknames: bool = True,
+) -> dict[str, int]:
+    """Build a standalone linked `proposed_enrichment.db` containing ONLY Wave 1 & 2 classical work polish ops."""
+    t0 = time.monotonic()
+    orig_db_path = orig_db_path.expanduser().resolve()
+    out_db_path = out_db_path.expanduser().resolve()
+    if orig_db_path == out_db_path:
+        raise SystemExit("Error: output staging DB must be a separate file from source catalog DB!")
+
+    orig_sha = sha256_file(orig_db_path)
+    src = sqlite3.connect(f"file:{orig_db_path}?mode=ro", uri=True, timeout=30)
+    src.row_factory = sqlite3.Row
+    if not _has_table(src, "albums"):
+        src.close()
+        raise SystemExit(
+            f"Error: {orig_db_path} has no `albums` table. Run reconcile_catalogs.py "
+            "(--sources none) before build_proposed_enrichment.py."
+        )
+
+    tmp_out = out_db_path.with_name(out_db_path.name + ".tmp")
+    for p in (tmp_out, Path(str(tmp_out) + "-wal"), Path(str(tmp_out) + "-shm")):
+        if p.exists():
+            p.unlink()
+
+    dst = sqlite3.connect(str(tmp_out))
+    dst.executescript(STAGING_SCHEMA_SQL)
+    scan_run = src.execute("SELECT id, root_dir FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()
+    dst.executemany(
+        "INSERT INTO tag_format_mapping (canonical_key, vorbis_key, id3v24_utf8_frame, mp4_atom) VALUES (?, ?, ?, ?)",
+        [(k, v[0], v[1], v[2]) for k, v in sorted(TAG_FORMAT_MAPPINGS.items())],
+    )
+    dst.execute(
+        """
+        INSERT INTO source_db_metadata
+            (id, source_db_path, source_db_sha256, music_root_dir, source_scan_run_id, generated_at, policy_rules_json)
+        VALUES (1, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(orig_db_path),
+            orig_sha,
+            scan_run["root_dir"] if scan_run else "",
+            scan_run["id"] if scan_run else None,
+            dt.datetime.now(dt.timezone.utc).isoformat(),
+            json.dumps(
+                {
+                    "mode": "classical_polish_only",
+                    "preserve_nicknames": preserve_nicknames,
+                    "read_only_music_folder": True,
+                    "human_review_required_before_write": True,
+                },
+                ensure_ascii=False,
+            ),
+        ),
+    )
+
+    files_by_dir: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for fr in src.execute("SELECT dir_path, audio_format, codec FROM files WHERE is_audio = 1"):
+        files_by_dir[fr["dir_path"]].append(fr)
+
+    for alb in src.execute("SELECT * FROM albums WHERE is_podcast = 0 ORDER BY id"):
+        flist = files_by_dir.get(alb["dir_path"]) or []
+        if not flist:
+            continue
+        phases = {classify_file_rollout(f["audio_format"], f["codec"])[0] for f in flist}
+        r_phase = next(iter(phases)) if len(phases) == 1 else "phase2_mixed"
+        dst.execute(
+            """
+            INSERT INTO proposed_albums (
+                source_album_id, dir_path, track_count, formats, rollout_phase, tag_origin,
+                primary_genre_category, enrichment_gate, review_priority, review_status, issues_json,
+                local_album, proposed_album, local_albumartist, proposed_albumartist,
+                local_composer, proposed_composer, local_date, proposed_date,
+                local_label, proposed_label, local_catno, proposed_catno,
+                local_barcode, proposed_barcode, local_genre, proposed_genre,
+                proposed_tag_change_count, proposed_artwork_count, classical_work_issue_count
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?,
+                'classical', 'needs_review', 'P2_medium', 'pending_review', '["classical_work_polish"]',
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                0, 0, 0
+            )
+            """,
+            (
+                alb["id"],
+                alb["dir_path"],
+                alb["track_count"],
+                alb["formats"],
+                r_phase,
+                alb["tag_origin"],
+                alb["local_album"],
+                alb["local_album"],
+                alb["local_albumartist"],
+                alb["local_albumartist"],
+                alb["local_composer"],
+                alb["local_composer"],
+                alb["local_date"],
+                alb["local_date"],
+                alb["local_label"],
+                alb["local_label"],
+                alb["local_catno"],
+                alb["local_catno"],
+                alb["local_barcode"],
+                alb["local_barcode"],
+                alb["local_genre"],
+                alb["local_genre"],
+            ),
+        )
+
+    p_stats = _polish_classical_works_in_staging(dst, src, preserve_nicknames=preserve_nicknames)
+    # Prune albums with 0 staged changes so review_ui.py focuses strictly on touched classical albums
+    dst.execute("DELETE FROM proposed_albums WHERE proposed_tag_change_count = 0")
+    dst.commit()
+    dst.execute("ANALYZE;")
+    dst.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    dst.execute("PRAGMA journal_mode = DELETE;")
+    dst.close()
+    src.close()
+
+    for suffix in ("-wal", "-shm"):
+        p = Path(str(tmp_out) + suffix)
+        if p.exists():
+            p.unlink()
+    os.replace(tmp_out, out_db_path)
+
+    print(
+        f"Built classical-polish staging database {out_db_path} in {time.monotonic()-t0:.2f}s: "
+        f"{p_stats['tags_staged']} tag ops across {p_stats['files_touched']} files "
+        f"({p_stats['albums_touched']} album dirs).",
+        flush=True,
+    )
+    return p_stats
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build linked proposed_enrichment.db for human review.")
     base = Path(__file__).resolve().parent
     parser.add_argument("--source-db", type=Path, default=base / "music_catalog.db")
     parser.add_argument("--cache-db", type=Path, default=base / "reconcile_cache.db")
     parser.add_argument("--out-db", type=Path, default=base / "proposed_enrichment.db")
+    parser.add_argument(
+        "--polish-classical-works",
+        action="store_true",
+        help="Run Wave 1 & 2 per-work classical tag normalizer (unify splits, clean PART/WORK noise, preserve nicknames, normalize non-colon TITLEs to WORK: PART).",
+    )
+    parser.add_argument(
+        "--classical-polish-only",
+        action="store_true",
+        help="Build a focused staging DB containing ONLY Wave 1 & 2 per-work classical polish operations (no unrelated catalog stages).",
+    )
+    parser.add_argument(
+        "--no-preserve-nicknames",
+        action="store_true",
+        help="With --polish-classical-works or --classical-polish-only, do not copy quoted nicknames from TITLE onto WORK/PART.",
+    )
     args = parser.parse_args()
-    build_staging_database(args.source_db, args.cache_db, args.out_db)
+    if args.classical_polish_only:
+        build_classical_polish_staging_database(
+            args.source_db,
+            args.out_db,
+            preserve_nicknames=not args.no_preserve_nicknames,
+        )
+    else:
+        build_staging_database(
+            args.source_db,
+            args.cache_db,
+            args.out_db,
+            polish_classical_works=args.polish_classical_works,
+            preserve_nicknames=not args.no_preserve_nicknames,
+        )
 
 
 if __name__ == "__main__":

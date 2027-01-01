@@ -20,7 +20,7 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 4. **Stage policies + calm human review** — Stage proposals in a separate database (`proposed_enrichment.db`) and review them in an album-grouped web UI (`review_ui.py`), which caught real edge cases (`Yundi` vs. `Yundi Li`, dropped `Siggi String Quartet`, `Classique` → `Classical`).
 5. **Verified, resumable rollout** — Back up the library, pause the media server, run a sandbox pilot and micro-canary, then apply with a fail-fast ledger (`apply_enrichment.py`)—catching 255-byte backup filename limits and illegal FLAC ID3 wrappers cleanly.
 6. **Iterate against live Roon behavior** — Live browsing uncovered gaps between disk tags and player UI: native multi-value artists, tuned Roon import settings, `CD01`–`CDnn` box-set standardization while keeping standalone series separate (Jacques Loussier's *Play Bach*), DSF work triggers (Kubelík Dvořák), untagged multi-disc ordering (Michelangeli), numeric vs. alphabetical track sorting (*Carmen-Fantasie* Intro numbered 5), and audio-only hashing.
-7. **Consolidate into tested core modules** — Fold all fixes from 20 one-off scripts into `audio_io.py`, `build_proposed_enrichment.py`, `apply_enrichment.py`, and spec-driven `boxset_tool.py`.
+7. **Consolidate into tested core modules** — Fold all fixes from 20 one-off scripts into `audio_io.py`, `build_proposed_enrichment.py`, `apply_enrichment.py`, and spec-driven `boxset_tool.py`, plus a reusable classical per-work polish pass (`--polish-classical-works` / `--classical-polish-only`) audited against live Roon Cloud metadata and Roon UI multi-part display rules.
 8. **Day-2 quarantine ingest** — Rip/download into an unwatched staging directory (`abcde` + `ingest_incoming.py`), closing the pre-import Roon gap via `--with-roon` (existing streaming twins) and a scoped `backfill-roon` second pass after import.
 
 ---
@@ -36,10 +36,10 @@ Auto-taggers fail on mixed Hi-Fi libraries (classical, jazz, East Asian editions
 </picture>
 
 ### Tagging Conventions
-- **Dates:** `DATE` is the release/reissue date of this edition (unified across discs of a box set); `ORIGINALDATE` is the original recording or first-release year.
-- **Roles & Multi-Value:** Performers go in `ARTIST` / `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; role-tagged credits (`Name (producer)`, `engineer: Name`) split into `PRODUCER`, `ENGINEER`, and `ARRANGER`. Vorbis (FLAC) and ID3v2.4 (DSF) use native multi-value fields while protecting ensembles listed in `audio_io.NEVER_SPLIT` (disable with `--no-split-multivalue`).
-- **Hygiene:** NFC Unicode normalization, ISO date cleanup (including swapped `YYYY-DD-MM`), barcode/catalog-number validation, genre normalization, and canonical entity/label names.
-- **Classical Hierarchy:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`):
+- **Dates & Performance Context:** `DATE` is the release/reissue date of this edition (unified across discs of a box set); `ORIGINALDATE` is the original recording or first-release year. Per-track performance details use Roon-native tags: `RECORDINGDATE` (exact ISO recording date or year), `RECORDINGLOCATION` (concert city/venue), `LIVE=1`, and `DISCSUBTITLE` (for multi-disc dated recitals).
+- **Roles & Multi-Value:** Performers go in `ARTIST` / `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; role-tagged credits (`Name (producer)`, `engineer: Name`) and explicit arrangement/orchestration/edition credits (`Arr.`, `Orch.`, `Transcr.`, `Ed.`, `Revised by`) map into `PRODUCER`, `ENGINEER`, and `ARRANGER`. Vorbis (FLAC) and ID3v2.4 (DSF) use native multi-value fields while protecting ensembles listed in `audio_io.NEVER_SPLIT` (disable with `--no-split-multivalue`).
+- **Hygiene:** NFC Unicode normalization, ISO date cleanup (including swapped `YYYY-DD-MM`), barcode/catalog-number validation, genre normalization, double-parenthesis `ALBUM` cleanup (`((Remastered))` → `(Remastered)`), and canonical entity/label names.
+- **Classical Hierarchy & Roon UI Visibility:** Dual-compatible tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple/Picard (`WORK`, unnumbered `MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`), with normalized `WORK: PART` (or `WORK — SECTION: PART`) `TITLE`s, preserved nicknames, normalized `- attacca` markings, and zero-information-loss safeguards. Because Roon's album screen renders `WORK` → `SECTION` → `PART` and hides `TITLE` on multi-part tracks, `(Live)` on mixed studio/live albums and essential arrangement qualifiers (e.g., Webern's 1929 orchestral arrangement of Op. 5) stay visible in `WORK`/`PART` rather than `TITLE`-only:
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/classical-hierarchy-dark.webp">
@@ -151,22 +151,32 @@ Stage one album—or an entire batch of CD rips and digital downloads (mixing FL
 
 ---
 
-### 2. Full Library Pass
+### 2. Full Library Enrichment & Audit Lifecycle
 
-Run the scripts directly when auditing or enriching an entire music directory:
+To ensure cross-checks compare against **true cloud metadata from every source (including Roon)** rather than local file echoes, follow this end-to-end order — switching Roon's Import Settings to `Prefer file` **only as the final step** after the files are verified and written:
+
+1. **Temporarily set Roon to Full Cloud (`Prefer Roon`):** In Roon **Settings → Library → Import Settings**, set album/track titles, composition/part grouping, dates, and credits to **Prefer Roon** and wait for Roon to reindex. *(When `Prefer file` is active, Roon's Browse API echoes local tags instead of exposing Roon's cloud TiVo/AllMusic/MusicBrainz metadata.)*
+2. **Capture full cloud data from all sources (read-only):** Catalog the local library, reconcile external catalogs (Deezer, MusicBrainz, iTunes, Discogs) + AcoustID + Gemini Decisions, and snapshot **live Roon Full Cloud** (`reconcile_roon.py`).
+3. **Stage, cross-check, and verify accuracy (read-only):** Build `proposed_enrichment.db`, cross-check proposals against Roon Full Cloud and external sources (catching real local errors like wrong composers, wrong catalog numbers, or missing arrangers while rejecting Roon Cloud errors/typos), audit **Roon UI multi-part visibility** (ensuring zero work splits and no hidden `(Live)` / arrangement / recording context), and review/approve in `review_ui.py`.
+4. **Preflight & apply live:** Run `apply_enrichment.py --dry-run` (and optional `--sandbox-dir` pilot), stop `roonserver`, apply with backups and `execution_ledger.db`, verify `0` failures and bit-exact audio hashes, restart `roonserver`, and refresh `music_catalog_post.db`.
+5. **Final step — Switch Roon Import Settings to production (`Prefer file` + `Merge`) & spot-check:** Flip Roon Import Settings to the curated profile in [Section 4](#4-recommended-roon-import-settings), let Roon re-apply (~15–30s), and spot-check live albums and composer composition counts via Roon Browse.
 
 ```bash
-# 1. Read-only catalog
+# 1. Read-only catalog (with Roon temporarily on Full Cloud / Prefer Roon)
 .venv/bin/python catalog_music.py --music-dir <music_dir> --db music_catalog.db
 
-# 2. Reconcile & adjudicate (use --sources none on reconcile_catalogs.py for offline mode)
+# 2. Gather full cloud data from all sources (use --sources none on reconcile_catalogs.py for offline mode)
 .venv/bin/python reconcile_catalogs.py --db music_catalog.db --cache reconcile_cache.db
 ACOUSTID_API_KEY=... .venv/bin/python reconcile_acoustid.py --db music_catalog.db --cache reconcile_cache.db --mode untagged_and_unmatched
-.venv/bin/python reconcile_roon.py --db music_catalog.db          # or --realign-cached
+.venv/bin/python reconcile_roon.py --db music_catalog.db          # captures live Roon Full Cloud metadata
 GEMINI_API_KEY=... .venv/bin/python adjudicate_gemini_decision.py --db music_catalog.db --cache reconcile_cache.db
 
-# 3. Stage proposals & review at http://127.0.0.1:8780
-.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --cache-db reconcile_cache.db --out-db proposed_enrichment.db
+# 3. Stage proposals, cross-check accuracy + Roon UI visibility, & review at http://127.0.0.1:8780
+#    Add --polish-classical-works to fold in per-work classical normalization, or
+#    use --classical-polish-only for a focused classical WORK/PART/TITLE polish batch
+#    (pass --no-preserve-nicknames to omit copying quoted nicknames from TITLE).
+.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --cache-db reconcile_cache.db --out-db proposed_enrichment.db [--polish-classical-works]
+.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --out-db proposed_classical_polish.db --classical-polish-only
 .venv/bin/python review_ui.py --orig-db music_catalog.db --prop-db proposed_enrichment.db --bind 127.0.0.1 --port 8780
 
 # 4. Preflight, optional isolated sandbox pilot, then phased live apply
@@ -183,7 +193,7 @@ sudo systemctl stop roonserver
   --ledger-db backups/live_run/execution_ledger.db
 sudo systemctl start roonserver
 
-# 5. Post-apply verification snapshot (or rollback if needed)
+# 5. Post-apply verification snapshot (or rollback if needed), then switch Roon Import Settings (Section 4)
 .venv/bin/python catalog_music.py --music-dir <music_dir> --db music_catalog_post.db
 .venv/bin/python apply_enrichment.py --rollback --ledger-db backups/live_run/execution_ledger.db [--albums 101,102] [--mirror-dir /path/to/mirror]
 ```
@@ -200,6 +210,18 @@ Spec-driven organizer for FLAC, DSF, and MP4/M4A supporting `flat_split`, `conso
 .venv/bin/python boxset_tool.py --spec boxset_spec.json --apply --backup-dir backups/boxset_run \
   [--only box_key] [--discs 1-3,8] [--skip-embed-art] [--cleanup-appledouble] [--include-done]
 ```
+
+---
+
+### 4. Recommended Roon Import Settings
+
+Apply this profile as the **final step** after enrichment and verification are complete (during step 1–2 above, temporarily set Roon to **Prefer Roon** so Roon Browse returns true cloud data instead of echoing local tags). In Roon **Settings → Library → Import Settings**:
+
+- **Prefer file:** Album `Title`, `Album artist`, `Composition/part grouping`, `Original release date`, `Release date`, `Labels`, `Product code`, `Catalog number`; Disc `Disc title`, `Disc year` (with `Display disc metadata: Display`); Track `Track's title`, `Media number`, `Track number`, `Recording location`, `Recording start date`, `Main performer credits`, `Composer credits`, `Conductor credits`.
+- **Prefer best:** Album `Artwork`, Disc `Disc artwork`.
+- **Merge Roon and file:** Track `Other performer credits`, `Ensemble credits`, `Production credits` (merges embedded `ARRANGER`/`PRODUCER`/`ENGINEER` with Roon's studio credits).
+- **Prefer Roon:** `Country`, `Lyrics`, `Timecode lyrics`.
+- **Delimiters:** `;` for artist/composer/label tags; `; ,` for genre tags.
 
 ---
 

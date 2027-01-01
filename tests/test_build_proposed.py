@@ -879,5 +879,904 @@ class TestBuildStagingDatabaseInvariants(unittest.TestCase):
         self.assertEqual([dict(r) for r in bad_wubai], [])
 
 
+class TestClassicalWorkPolish(unittest.TestCase):
+    def _make_synthetic_dbs(
+        self,
+        tmpdir: Path,
+        albums_spec: list[tuple[str, str, list[dict[str, str | None]]]],
+    ) -> tuple[Path, Path]:
+        orig_db = tmpdir / "orig.db"
+        prop_db = tmpdir / "prop.db"
+        conn = sqlite3.connect(str(orig_db))
+        conn.executescript(
+            """
+            CREATE TABLE scan_runs (id INTEGER PRIMARY KEY, root_dir TEXT);
+            INSERT INTO scan_runs VALUES (1, '/tmp/Music');
+            CREATE TABLE albums (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dir_path TEXT NOT NULL,
+                is_podcast INTEGER DEFAULT 0,
+                track_count INTEGER DEFAULT 0,
+                formats TEXT DEFAULT 'FLAC',
+                tag_origin TEXT DEFAULT 'native',
+                local_album TEXT,
+                local_albumartist TEXT,
+                local_composer TEXT,
+                local_date TEXT,
+                local_label TEXT,
+                local_catno TEXT,
+                local_barcode TEXT,
+                local_genre TEXT
+            );
+            CREATE TABLE files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dir_path TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                abs_path TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                file_size INTEGER DEFAULT 1000,
+                mtime_ns INTEGER DEFAULT 1000,
+                is_audio INTEGER DEFAULT 1,
+                audio_format TEXT DEFAULT 'FLAC',
+                codec TEXT DEFAULT 'flac'
+            );
+            CREATE TABLE file_tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_id INTEGER NOT NULL,
+                is_foreign INTEGER DEFAULT 0,
+                tag_order INTEGER DEFAULT 0,
+                normalized_key TEXT NOT NULL,
+                value_text TEXT
+            );
+            """
+        )
+        for dir_path, album_name, tracks in albums_spec:
+            conn.execute(
+                "INSERT INTO albums (dir_path, track_count, local_album, local_genre) VALUES (?, ?, ?, 'Classical')",
+                (dir_path, len(tracks), album_name),
+            )
+            for idx, tr in enumerate(tracks, start=1):
+                fn = tr.get("_fn") or f"{idx:02d}.flac"
+                rel = f"{dir_path}/{fn}"
+                cur = conn.execute(
+                    "INSERT INTO files (dir_path, rel_path, abs_path, filename) VALUES (?, ?, ?, ?)",
+                    (dir_path, rel, f"/tmp/Music/{rel}", fn),
+                )
+                fid = cur.lastrowid
+                order = 0
+                for k, v in tr.items():
+                    if k.startswith("_") or v is None:
+                        continue
+                    conn.execute(
+                        "INSERT INTO file_tags (file_id, tag_order, normalized_key, value_text) VALUES (?, ?, ?, ?)",
+                        (fid, order, k.lower(), v),
+                    )
+                    order += 1
+        conn.commit()
+        conn.close()
+        return orig_db, prop_db
+
+    def _read_staged(self, prop_db: Path) -> dict[tuple[str, str], tuple[str, str | None]]:
+        conn = sqlite3.connect(str(prop_db))
+        out = {
+            (r[0], r[1]): (r[2], r[3])
+            for r in conn.execute(
+                "SELECT rel_path, tag_key, action, proposed_value FROM proposed_file_tags"
+            )
+        }
+        conn.close()
+        return out
+
+    def test_wave1_splits_composer_work_leaked_and_truncated_parts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "Oistrakh",
+                        "Bach Concertos",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Johann Sebastian Bach",
+                                "title": "Concerto for Two Violins in D minor, BWV1043 - I. Vivace",
+                                "work": "Double Concerto for 2 Violins, Strings, and Continuo in D Minor, BWV 1043",
+                                "part": "1. Vivace",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Johann Sebastian Bach",
+                                "title": "Concerto for Two Violins in D minor, BWV1043 - II. Largo ma non tanto",
+                                "work": "Concerto for 2 Violins in D Minor, BWV 1043",
+                                "part": "2. Largo ma non tanto",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "composer": "Johann Sebastian Bach",
+                                "title": "Concerto for Two Violins in D minor, BWV1043 - III. Allegro",
+                                "work": "Double Concerto for 2 Violins, Strings, and Continuo in D Minor, BWV 1043",
+                                "part": "3. Allegro",
+                            },
+                        ],
+                    ),
+                    (
+                        "Johannsson",
+                        "Piano Works",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Jóhann Jóhannsson",
+                                "title": "Jóhann Jóhannsson: Bað (Performed on Piano)",
+                                "work": "Jóhann Jóhannsson",
+                                "part": "1. Bað\xa0(Performed on Piano)",
+                                "movementnumber": "1",
+                                "movementtotal": "2",
+                            },
+                        ],
+                    ),
+                    (
+                        "BlueHour",
+                        "Blue Hour",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Felix Mendelssohn",
+                                "title": "Songs without Words, Book 7 (6), Op. 85 - No. 6 Allegretto con moto (Arr. Ottensamer)",
+                                "work": "Songs without Words",
+                                "section": "Book 7",
+                                "part": "1. (6), Op. 85 - No. 6 Allegretto con moto (Arr. Ottensamer )",
+                                "movementnumber": "1",
+                                "movementtotal": "2",
+                            },
+                        ],
+                    ),
+                    (
+                        "PoulencAndPaganini",
+                        "Concertos",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Francis Poulenc",
+                                "title": "Concerto in D minor for Two Pianos & Orchestra - I. Allegro ma non troppo",
+                                "work": "Concerto for Two Pianos and Orchestra in D Minor",
+                                "part": "1. Allegro Ma Non ...",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Niccolò Paganini",
+                                "title": "Violin Concerto no. 3 in E major: I. Introduzione: Andantino - Allegro marziale",
+                                "work": "Violin Concerto No. 3 in E major, MS 50",
+                                "part": "1. Revised by Henryk Szeryng",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "composer": "Giuseppe Verdi",
+                                "title": 'Aida: "O Re, pei sacri Numi" … "Gloria all Egitto"',
+                                "work": "Aida, opera",
+                                "part": "14. O Re, pei sacri Numi' Gloria all Egitto...",
+                            },
+                        ],
+                    ),
+                    (
+                        "ArgerichBach",
+                        "Bach Partita",
+                        [
+                            {"tracknumber": "1", "composer": "Johann Sebastian Bach", "title": "Partita No. 2 in C Minor, BWV 826 I. Sinfonia", "work": "Partita for keyboard No. 2 in C minor, BWV 826 (BC L2)", "part": "1. Allemande"},
+                            {"tracknumber": "2", "composer": "Johann Sebastian Bach", "title": "Partita No. 2 in C Minor, BWV 826 II. Allemande", "work": "Partita for keyboard No. 2 in C minor, BWV 826 (BC L2)", "part": "2. Courante"},
+                            {"tracknumber": "3", "composer": "Johann Sebastian Bach", "title": "Partita No. 2 in C Minor, BWV 826 III. Courante", "work": "Partita for keyboard No. 2 in C minor, BWV 826 (BC L2)", "part": "3. Sarabande"},
+                            {"tracknumber": "4", "composer": "Johann Sebastian Bach", "title": "Partita No. 2 in C Minor, BWV 826 IV. Sarabande", "work": "Partita for keyboard No. 2 in C minor, BWV 826 (BC L2)", "part": "4. Air"},
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            # Oistrakh BWV 1043 Track 2 unified
+            self.assertEqual(
+                ops[("Oistrakh/02.flac", "WORK")],
+                ("update", "Double Concerto for 2 Violins, Strings, and Continuo in D Minor, BWV 1043"),
+            )
+            self.assertEqual(
+                ops[("Oistrakh/02.flac", "TITLE")],
+                ("update", "Double Concerto for 2 Violins, Strings, and Continuo in D Minor, BWV 1043: 2. Largo ma non tanto"),
+            )
+            # Johannsson standalone work, composer prefix stripped, spurious PART/MOVEMENT* removed
+            self.assertEqual(ops[("Johannsson/01.flac", "WORK")], ("update", "Bað (Performed on Piano)"))
+            self.assertEqual(ops[("Johannsson/01.flac", "TITLE")], ("update", "Bað (Performed on Piano)"))
+            self.assertEqual(ops[("Johannsson/01.flac", "PART")], ("remove_noise", None))
+            self.assertEqual(ops[("Johannsson/01.flac", "MOVEMENTTOTAL")], ("remove_noise", None))
+            # Blue Hour unwrapped opus prefix
+            self.assertEqual(ops[("BlueHour/01.flac", "WORK")], ("update", "Songs without Words, Book 7, Op. 85"))
+            self.assertEqual(ops[("BlueHour/01.flac", "SECTION")], ("remove_noise", None))
+            self.assertEqual(ops[("BlueHour/01.flac", "PART")], ("update", "No. 6, Allegretto con moto (Arr. Ottensamer)"))
+            # Poulenc truncated ellipsis restored & Paganini editor credit replaced; Verdi ellipsis untouched
+            self.assertEqual(ops[("PoulencAndPaganini/01.flac", "PART")], ("update", "1. Allegro ma non troppo"))
+            self.assertEqual(ops[("PoulencAndPaganini/02.flac", "PART")], ("update", "1. Introduzione: Andantino - Allegro marziale"))
+            self.assertNotIn(("PoulencAndPaganini/03.flac", "PART"), ops)
+            # Argerich shifted Baroque movements restored
+            self.assertEqual(ops[("ArgerichBach/01.flac", "PART")], ("update", "1. Sinfonia"))
+            self.assertEqual(ops[("ArgerichBach/04.flac", "PART")], ("update", "4. Sarabande"))
+
+    def test_wave2_nicknames_noise_attacca_and_cycle_consolidation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "ChopinNicknames",
+                        "Chopin Etudes",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Frédéric Chopin",
+                                "title": 'Études (12), Op. 10 - No. 1 in C Major "Waterfall"',
+                                "work": "12 Études, Op. 10",
+                                "part": "No. 1 in C Major",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Frédéric Chopin",
+                                "title": 'Études (12), Op. 25 - No. 1 in A-Flat Major "Harp Study"',
+                                "work": "12 Études, Op. 25",
+                                "part": 'No. 1 in A-Flat Major "Aeolian Harp"',
+                            },
+                        ],
+                    ),
+                    (
+                        "PolliniCD07",
+                        "Chopin Preludes",
+                        [
+                            {"tracknumber": str(n), "composer": "Frédéric Chopin", "title": f"Prélude Op.28 No.{n} in C Major - Agitato", "work": f"Prélude Op.28 No.{n} in C Major", "part": "Agitato"}
+                            for n in range(1, 5)
+                        ],
+                    ),
+                    (
+                        "NoiseAndAttacca",
+                        "Mixed",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Richard Strauss",
+                                "title": "Also sprach Zarathustra, Op. 30 - Prelude (Sonnenaufgang)",
+                                "work": "Also sprach Zarathustra, Op. 30",
+                                "part": "1. Prelude. Sonnenaufgang (Recorded 1973)",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Béla Bartók",
+                                "title": "Piano Concerto No. 1 in A major, Sz. 83, BB 91- 2. Andante - Allegro - attaca?",
+                                "work": "Piano Concerto No. 1 in A major, Sz. 83, BB 91",
+                                "part": "2. Andante - Allegro - attaca:",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "composer": "Robert Schumann",
+                                "title": "Kinderszenen: No. 7 (Recorded February 1, 1968) [Version 1] - Remastered",
+                                "work": "Kinderszenen, op. 15",
+                                "part": "No. 7, Träumerei (Recorded February 1, 1968) [Version 1] - Remastered",
+                            },
+                            {
+                                "tracknumber": "4",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Piano Concerto No. 1 in C minor, Op. 35 - III. Moderato - (attacca)",
+                                "work": "Piano Concerto No. 1 in C minor, Op. 35",
+                                "part": "3. Moderato - (Attacca)",
+                            },
+                            {
+                                "tracknumber": "5",
+                                "composer": "Ludwig van Beethoven",
+                                "title": "Piano Sonata No. 26 in E-Flat Major, Op. 81a: 2. Abwesenheit. Andante espressivo",
+                                "work": 'Piano Sonata No. 26 in E-Flat Major, Op. 81a "Les adieux"',
+                                "part": "2. Abwesenheit. Andante espressivo –",
+                            },
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            # Nickname preserved without duplicating synonym
+            self.assertEqual(ops[("ChopinNicknames/01.flac", "PART")], ("update", 'No. 1 in C Major "Waterfall"'))
+            self.assertEqual(ops[("ChopinNicknames/01.flac", "TITLE")], ("update", '12 Études, Op. 10: No. 1 in C Major "Waterfall"'))
+            self.assertNotIn(("ChopinNicknames/02.flac", "PART"), ops)
+            self.assertEqual(ops[("ChopinNicknames/02.flac", "TITLE")], ("update", '12 Études, Op. 25: No. 1 in A-Flat Major "Aeolian Harp"'))
+            # Consolidated Op. 28 Préludes
+            self.assertEqual(ops[("PolliniCD07/01.flac", "WORK")], ("update", "24 Préludes, Op. 28"))
+            self.assertEqual(ops[("PolliniCD07/01.flac", "PART")], ("update", "No. 1 in C Major. Agitato"))
+            self.assertEqual(ops[("PolliniCD07/01.flac", "MOVEMENTTOTAL")], ("add", "4"))
+            # Noise stripped, attacca preserved & normalized to '- attacca', bare trailing dash stripped
+            self.assertEqual(ops[("NoiseAndAttacca/01.flac", "PART")], ("update", "1. Prelude. Sonnenaufgang"))
+            self.assertEqual(ops[("NoiseAndAttacca/02.flac", "PART")], ("update", "2. Andante - Allegro - attacca"))
+            self.assertEqual(ops[("NoiseAndAttacca/03.flac", "PART")], ("update", "No. 7, Träumerei [Version 1]"))
+            self.assertEqual(ops[("NoiseAndAttacca/04.flac", "PART")], ("update", "3. Moderato - attacca"))
+            self.assertEqual(ops[("NoiseAndAttacca/05.flac", "PART")], ("update", "2. Abwesenheit. Andante espressivo"))
+
+    def test_wave1_2_precision_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "StravinskyMidName",
+                        "Petrushka",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Igor Stravinsky",
+                                "title": "Igor Feodorovich Stravinsky: Petrouchka / Tableau I - Fête populaire",
+                                "work": "Igor Feodorovich Stravinsky",
+                                "part": "1. Petrouchka / Tableau I - Fête populaire",
+                            },
+                        ],
+                    ),
+                    (
+                        "ArgerichLangSplit",
+                        "Prokofiev 3",
+                        [
+                            {"tracknumber": "1", "composer": "Sergei Prokofiev", "title": "Piano Concerto No. 3 in C major, Op. 26 I. Andante", "work": "Konzert für Klavier und Orchester Nr. 3 C-dur, op. 26", "part": "1. Andante"},
+                            {"tracknumber": "2", "composer": "Sergei Prokofiev", "title": "Piano Concerto No. 3 in C major, Op. 26 II. Tema", "work": "Piano Concerto No. 3 in C major, Op. 26", "part": "2. Tema"},
+                            {"tracknumber": "3", "composer": "Sergei Prokofiev", "title": "Piano Concerto No. 3 in C major, Op. 26 III. Allegro", "work": "Konzert für Klavier und Orchester Nr. 3 C-dur, op. 26", "part": "3. Allegro"},
+                        ],
+                    ),
+                    (
+                        "SafeGuards",
+                        'Symphony No. 2 "Resurrection"',
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Gustav Mahler",
+                                "title": "First movement: Allegro",
+                                "work": 'Symphony No. 2 "Resurrection"',
+                                "part": "First movement: Allegro",
+                                "movementnumber": "1",
+                                "movementtotal": "2",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Gustav Mahler",
+                                "title": "Second movement: Andante",
+                                "work": 'Symphony No. 2 "Resurrection"',
+                                "part": "Second movement: Andante",
+                                "movementnumber": "2",
+                                "movementtotal": "2",
+                            },
+                        ],
+                    ),
+                    (
+                        "VocalQuoteGuard",
+                        "Die Zauberflöte",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Wolfgang Amadeus Mozart",
+                                "title": 'Die Zauberflöte, K. 620: 13. "Es lebe Sarastro"',
+                                "work": "Die Zauberflöte, opera, K. 620",
+                                "part": "13. Es liebe Sarastro!",
+                            },
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            # Middle-name composer in WORK repaired
+            self.assertEqual(ops[("StravinskyMidName/01.flac", "WORK")], ("update", "Petrushka"))
+            self.assertEqual(ops[("StravinskyMidName/01.flac", "PART")], ("update", "1. Tableau I: Fête populaire"))
+            # English beats German even when German sandwiches English
+            self.assertEqual(ops[("ArgerichLangSplit/01.flac", "WORK")], ("update", "Piano Concerto No. 3 in C major, Op. 26"))
+            self.assertEqual(ops[("ArgerichLangSplit/03.flac", "WORK")], ("update", "Piano Concerto No. 3 in C major, Op. 26"))
+            # Multi-track album==work NOT stripped
+            self.assertNotIn(("SafeGuards/01.flac", "PART"), ops)
+            self.assertNotIn(("SafeGuards/01.flac", "MOVEMENTTOTAL"), ops)
+            # Opera aria incipit quote NOT appended as nickname
+            self.assertNotIn(("VocalQuoteGuard/01.flac", "PART"), ops)
+
+    def test_wave1_2_zero_information_loss_safeguards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "PaganiniArranger",
+                        "The 6 Violin Concertos",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Niccolò Paganini",
+                                "title": "Violin Concerto no. 3 in E major: I. Introduzione: Andantino - Allegro marziale",
+                                "work": "Violin Concerto No. 3 in E major, MS 50",
+                                "part": "1. Revised by Henryk Szeryng",
+                            },
+                        ],
+                    ),
+                    (
+                        "HorowitzDatesAndLive",
+                        "Horowitz on Television - January 2 & February 1, 1968",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Frédéric Chopin",
+                                "originaldate": "1968",
+                                "title": "Polonaise No. 5 in F-Sharp Minor, Op. 44 (Recorded January 2, 1968) (Remastered)",
+                                "work": "Polonaise No. 5 in F-Sharp Minor, Op. 44 (Recorded January 2, 1968)  (Remastered)",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Sergei Rachmaninoff",
+                                "title": "Prelude in G-sharp minor, Op. 32, No. 12 (Live)",
+                                "work": "Prelude in G-sharp minor, Op. 32, No. 12 (Live)",
+                            },
+                        ],
+                    ),
+                    (
+                        "BrendelLiveAndTempos",
+                        "Beethoven: The Complete Piano Sonatas",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Ludwig van Beethoven",
+                                "title": 'Piano Sonata No. 29 in B-Flat Major, Op. 106 "Hammerklavier" 2. Scherzo. Assai vivace - Presto - Prestissimo - Tempo I (Live In Vienna / 1995)',
+                                "work": 'Piano Sonata No. 29 in B flat major ("Hammerklavier"), Op. 106',
+                                "part": "2. Scherzo: Assai vivace",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Ludwig van Beethoven",
+                                "title": "Piano Sonata No. 1 in F minor, Op. 2 No. 1 - I. Allegro",
+                                "work": "Piano Sonata No. 1 in F minor, Op. 2/1",
+                                "part": "1. Allegro",
+                            },
+                        ],
+                    ),
+                    (
+                        "ArrangementsCatalogsTypos",
+                        "Mixed Classics",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Sergei Rachmaninoff",
+                                "title": "Sonata in G Minor, Op. 19 - III. Andante (Arr. for Violin and Piano)",
+                                "work": "Sonata for cello and piano Op. 19",
+                                "part": "3. Andante",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Francis Poulenc",
+                                "title": "Concerto in D minor for Two Pianos & Orchestra - III. Finale: Allegro molto",
+                                "work": "Concerto for Two Pianos and Orchestra in D Minor",
+                                "part": "3. Finale. Allegro ...",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "composer": "Franz Schubert",
+                                "title": "Die schöne Müllerin, D795 - No. 13, Mit dem grünen Lautenbande",
+                                "work": "Die schöne Müllerin, D. 795",
+                                "part": "13. Mit dem grunen Latenbande",
+                            },
+                            {
+                                "tracknumber": "4",
+                                "composer": "Maurice Ravel",
+                                "title": "Gaspard de la Nuit, M. 55 I. Ondine",
+                                "work": "Gaspard de la nuit",
+                                "part": "1. Ondine. Lent",
+                            },
+                            {
+                                "tracknumber": "5",
+                                "composer": "Johann Sebastian Bach",
+                                "title": "English Suite No. 2 in A Minor, BWV 807 IV. Sarabande - IVa. Les agréments de la même Sarabande",
+                                "work": "English Suite, for keyboard No. 2 in A minor, BWV 807",
+                                "part": "4. Sarabande",
+                            },
+                            {
+                                "tracknumber": "6",
+                                "composer": "Modest Mussorgsky",
+                                "title": "Pictures at an Exhibition - The Hut on Fowl's Legs (Baba-Yaga).Allegro con brio",
+                                "work": "Pictures at an Exhibition (Kartinki s vïstavski), for piano",
+                                "part": "13. Movement IX, La Cabane Sur Des Pattes De Poule - The Hut On Fowl's Legs",
+                            },
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            # 1. Stripped editor credit relocated to ARRANGER
+            self.assertEqual(ops[("PaganiniArranger/01.flac", "PART")], ("update", "1. Introduzione: Andantino - Allegro marziale"))
+            self.assertEqual(ops[("PaganiniArranger/01.flac", "ARRANGER")], ("add", "Henryk Szeryng"))
+            # 2. Exact recording date relocated to ORIGINALDATE; (Live) stripped from WORK but kept on TITLE for non-live album
+            self.assertEqual(ops[("HorowitzDatesAndLive/01.flac", "ORIGINALDATE")], ("update", "1968-01-02"))
+            self.assertEqual(ops[("HorowitzDatesAndLive/01.flac", "WORK")], ("update", "Polonaise No. 5 in F-Sharp Minor, Op. 44"))
+            self.assertEqual(ops[("HorowitzDatesAndLive/02.flac", "WORK")], ("update", "Prelude in G-sharp minor, Op. 32, No. 12"))
+            self.assertNotIn(("HorowitzDatesAndLive/02.flac", "TITLE"), ops)
+            # 3. Full Scherzo tempo + Live In Vienna preserved; Op. 2/1 NOT duplicated with ', Op. 2'
+            self.assertEqual(
+                ops[("BrendelLiveAndTempos/01.flac", "PART")],
+                ("update", "2. Scherzo. Assai vivace - Presto - Prestissimo - Tempo I"),
+            )
+            self.assertEqual(
+                ops[("BrendelLiveAndTempos/01.flac", "TITLE")],
+                ("update", 'Piano Sonata No. 29 in B flat major ("Hammerklavier"), Op. 106: 2. Scherzo. Assai vivace - Presto - Prestissimo - Tempo I (Live In Vienna / 1995)'),
+            )
+            self.assertNotIn(("BrendelLiveAndTempos/02.flac", "WORK"), ops)
+            # 4. Arrangement qualifier + key, Poulenc Finale:, Schubert diacritics/typo, Ravel M. 55, Bach Sarabande ornament, Baba-Yaga
+            self.assertEqual(ops[("ArrangementsCatalogsTypos/01.flac", "WORK")], ("update", "Sonata for cello and piano in G minor, Op. 19"))
+            self.assertEqual(
+                ops[("ArrangementsCatalogsTypos/01.flac", "TITLE")],
+                ("update", "Sonata for cello and piano in G minor, Op. 19: 3. Andante (Arr. for Violin and Piano)"),
+            )
+            self.assertEqual(ops[("ArrangementsCatalogsTypos/02.flac", "WORK")], ("update", "Concerto for 2 pianos & orchestra in D minor, FP 61"))
+            self.assertEqual(ops[("ArrangementsCatalogsTypos/02.flac", "PART")], ("update", "3. Finale: Allegro molto"))
+            self.assertEqual(ops[("ArrangementsCatalogsTypos/03.flac", "PART")], ("update", "13. Mit dem grünen Lautenbande"))
+            self.assertEqual(ops[("ArrangementsCatalogsTypos/04.flac", "WORK")], ("update", "Gaspard de la nuit, M. 55"))
+            self.assertEqual(
+                ops[("ArrangementsCatalogsTypos/05.flac", "PART")],
+                ("update", "4. Sarabande - Les agréments de la même Sarabande"),
+            )
+            self.assertEqual(
+                ops[("ArrangementsCatalogsTypos/06.flac", "PART")],
+                ("update", "13. Movement IX, La Cabane Sur Des Pattes De Poule - The Hut On Fowl's Legs (Baba-Yaga)"),
+            )
+
+    def test_wave1_2_roon_canonical_linking_polish(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "PrevinRoonLink",
+                        "Shostakovich & Poulenc",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Piano Concerto No. 1 in C minor for piano, trumpet & strings, Op. 35 - I. Allegro moderato",
+                                "work": "Concerto for Piano and Orchestra No. 1 in C Minor",
+                                "part": "1. Allegro Moderato",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Piano Concerto No. 2 in F major, Op. 102 - I. Allegro",
+                                "work": "Concerto for Piano and Orchestra No. 2 in F Major",
+                                "part": "1. Allegro",
+                            },
+                        ],
+                    ),
+                    (
+                        "YsayeRoonLink",
+                        "Six Sonatas for Violin Solo, op. 27",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Eugène Ysaÿe",
+                                "title": "Six Sonatas for Violin Solo, op. 27: Sonata no. 2 in A minor: 1. Obsession. Prèlude",
+                                "work": "Six Sonatas for Violin Solo Op. 27: Sonata No. 2 in A minor",
+                                "part": "1. Obsession. Prélude. Poco vivace",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Eugène Ysaÿe",
+                                "title": 'Six Sonatas for Violin Solo, op. 27: Sonata no. 3 in D minor “Ballade”',
+                                "work": "Six Sonatas for Violin Solo Op. 27",
+                                "part": 'Sonata No. 3 in D minor "Ballade"',
+                            },
+                        ],
+                    ),
+                    (
+                        "DebussyBookII",
+                        "Préludes, Book II",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Claude Debussy",
+                                "title": "Préludes: Book II: 1. Brouillards",
+                                "work": "Préludes, 2e Livre",
+                                "section": "Book II",
+                                "part": "1. Brouillards. Modéré",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Claude Debussy",
+                                "title": "Préludes: Book II: 3. La puerta del vino",
+                                "work": "Préludes",
+                                "section": "Book II",
+                                "part": "3. La puerta del vino",
+                            },
+                        ],
+                    ),
+                    (
+                        "SchoenbergAndTrad",
+                        "Mixed Fixes",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Robert Schumann",
+                                "title": "Konzert Fr Klavier U. Orch. Op.42 1. Andante",
+                                "work": "Konzert Fr Klavier U. Orch. Op.42",
+                                "part": "1. Andante",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "trad.",
+                                "title": "trad.: What Child is this? (Greensleeves)",
+                                "work": "trad.: What Child is this? (Greensleeves)",
+                            },
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            self.assertEqual(
+                ops[("PrevinRoonLink/01.flac", "WORK")],
+                ("update", "Piano Concerto No. 1, for piano, trumpet & strings, in C minor, Op. 35"),
+            )
+            self.assertEqual(ops[("PrevinRoonLink/02.flac", "WORK")], ("update", "Piano Concerto No. 2 in F major, Op. 102"))
+            self.assertEqual(
+                ops[("YsayeRoonLink/01.flac", "WORK")],
+                ("update", 'Sonata for violin solo No. 2 in A minor ("Obsession"), Op. 27/2'),
+            )
+            self.assertEqual(
+                ops[("YsayeRoonLink/02.flac", "WORK")],
+                ("update", 'Sonata for violin solo No. 3 in D minor ("Ballade"), Op. 27/3'),
+            )
+            self.assertEqual(ops[("YsayeRoonLink/02.flac", "PART")], ("remove_noise", None))
+            self.assertEqual(
+                ops[("DebussyBookII/01.flac", "WORK")],
+                ("update", "Préludes (12) for piano, Book II, CD 131 (L. 123)"),
+            )
+            self.assertEqual(ops[("DebussyBookII/01.flac", "SECTION")], ("remove_noise", None))
+            self.assertEqual(
+                ops[("DebussyBookII/01.flac", "TITLE")],
+                ("update", "Préludes (12) for piano, Book II, CD 131 (L. 123): 1. Brouillards. Modéré"),
+            )
+            self.assertEqual(
+                ops[("DebussyBookII/02.flac", "WORK")],
+                ("update", "Préludes (12) for piano, Book II, CD 131 (L. 123)"),
+            )
+            self.assertEqual(ops[("SchoenbergAndTrad/01.flac", "COMPOSER")], ("update", "Arnold Schoenberg"))
+            self.assertEqual(ops[("SchoenbergAndTrad/01.flac", "WORK")], ("update", "Piano Concerto, Op. 42"))
+            self.assertEqual(ops[("SchoenbergAndTrad/02.flac", "WORK")], ("update", "What Child is this? (Greensleeves)"))
+            self.assertEqual(ops[("SchoenbergAndTrad/02.flac", "TITLE")], ("update", "What Child is this? (Greensleeves)"))
+            self.assertEqual(ops[("SchoenbergAndTrad/02.flac", "COMPOSER")], ("update", "Traditional"))
+
+    def test_wave1_2_roon_ui_and_full_cloud_cross_check_fixes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(
+                Path(td),
+                [
+                    (
+                        "MarrinerCD04",
+                        "20th Century Classics",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Igor Stravinsky",
+                                "title": "Capriccio for Piano & Orchestra: 2. Andante Rapsodico",
+                                "work": "Capriccio",
+                                "part": "2. 2, Andante rapsodico",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Concerto for piano, trumpet & strings: Allegro moderato",
+                                "work": "Piano Concerto No. 1 in C minor, Op. 35",
+                                "part": "1. Allegro moderato",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Concerto for piano, trumpet & strings: Lento",
+                                "work": "Concerto for piano, trumpet & strings",
+                                "part": "Lento",
+                            },
+                            {
+                                "tracknumber": "4",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Concerto for piano, trumpet & strings: Moderato",
+                                "work": "Piano Concerto No. 1 in C minor, Op. 35",
+                                "part": "3. Moderato -",
+                            },
+                            {
+                                "tracknumber": "5",
+                                "composer": "Dmitri Shostakovich",
+                                "title": "Concerto for piano, trumpet & strings: Allegro con brio",
+                                "work": "Piano Concerto No. 1 in C minor, Op. 35",
+                                "part": "4. Allegro con brio",
+                            },
+                        ],
+                    ),
+                    (
+                        "MixedLiveAlbum",
+                        "Arvo Pärt: Tabula Rasa",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "composer": "Arvo Pärt",
+                                "title": "Tabula rasa - I. Ludus: Con moto (Live)",
+                                "work": "Tabula rasa",
+                                "part": "1. Ludus. Con moto (Live)",
+                            },
+                        ],
+                    ),
+                    (
+                        "HorowitzTV/CD 1",
+                        "Horowitz on Television - January 2 & February 1, 1968",
+                        [
+                            {
+                                "discnumber": "1",
+                                "tracknumber": "1",
+                                "title": "Opening Applause (Remastered)",
+                                "part": "Opening Applause (Remastered)",
+                            },
+                            {
+                                "discnumber": "1",
+                                "tracknumber": "2",
+                                "composer": "Frédéric Chopin",
+                                "originaldate": "1968",
+                                "title": "Polonaise No. 5 in F-Sharp Minor, Op. 44 (Recorded January 2, 1968) (Remastered)",
+                                "work": "Polonaise No. 5 in F-Sharp Minor, Op. 44 (Recorded January 2, 1968) (Remastered)",
+                            },
+                            {
+                                "discnumber": "1",
+                                "tracknumber": "3",
+                                "composer": "Frédéric Chopin",
+                                "originaldate": "1968",
+                                "title": "Nocturne No. 15 in F Minor, Op. 55, No. 1 (Recorded January 2, 1968) (Remastered)",
+                                "work": "Nocturne No. 15 in F Minor, Op. 55, No. 1 (Recorded January 2, 1968) (Remastered)",
+                            },
+                            {
+                                "discnumber": "1",
+                                "tracknumber": "4",
+                                "composer": "Frédéric Chopin",
+                                "originaldate": "1968",
+                                "title": "Ballade No. 1 in G Minor, Op. 23 (Recorded January 2, 1968) (Remastered)",
+                                "work": "Ballade No. 1 in G Minor, Op. 23 (Recorded January 2, 1968) (Remastered)",
+                            },
+                        ],
+                    ),
+                    (
+                        "CloudAndOptionalFixes",
+                        "Mahler: Kindertotenlieder ((Remastered))",
+                        [
+                            {
+                                "tracknumber": "1",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Anton Webern",
+                                "title": "5 Movements for String Quartet, Op. 5 - Arr. by Webern for orch. (1929): 1. Heftig bewegt",
+                                "work": "5 Movements, Op. 5",
+                                "part": "1. Heftig bewegt - Etwas ruhiger",
+                            },
+                            {
+                                "tracknumber": "2",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Franz Liszt",
+                                "artist": "Vincent Genvrin, E.F. Walcker Organ of the Riga Cathedral (Latvia)",
+                                "title": "Weinen, Klagen, Sorgen, Zagen, S. 179",
+                                "work": "Weinen, Klagen, Sorgen, Zagen, S. 179",
+                            },
+                            {
+                                "tracknumber": "3",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Frédéric Chopin",
+                                "title": "Barcarolle in F sharp, Op.60 Chopin: Barcarolle, Op. 60",
+                                "work": "Barcarolle in F sharp, Op.60 Chopin",
+                                "part": "Barcarolle, Op. 60",
+                            },
+                            {
+                                "tracknumber": "4",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Ludwig van Beethoven",
+                                "title": "Piano Sonata no. 28 in A major, op. 101: III. Langsam",
+                                "work": "Piano Sonata in A major, Op. 101",
+                                "part": "3. Langsam - attacca:",
+                            },
+                            {
+                                "tracknumber": "5",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Franz Schubert",
+                                "title": "Fantasy For Piano 4 Hands In F Minor, D. 940: I. Allegro Molto Moderato –",
+                                "work": "Fantasia in F minor for piano 4 hands D 940",
+                                "part": "1. Allegro molto moderato –",
+                            },
+                            {
+                                "tracknumber": "6",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Claude Debussy",
+                                "title": "Préludes: La cathédrale engloutie (The Submerged Cathedral): Profondément calme",
+                                "work": "Préludes (12) for piano, Book I, L. 117",
+                                "part": 'No. 10, "La cathedrale engloutie" (The Sunken Cathedral)',
+                            },
+                            {
+                                "tracknumber": "7",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Astor Piazzolla",
+                                "title": "Estaciónes porteñas: No. 3, Invierno porteño (Arr. Storløkken for Trumpet and Ensemble)",
+                                "work": "Estaciónes porteñas",
+                                "part": "No. 3, Invierno porteño",
+                            },
+                            {
+                                "tracknumber": "8",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Igor Stravinsky",
+                                "artist": "Igor Stravinsky-The Columbia Symphony Orchestra",
+                                "title": "Stravinsky - Le Sacre du Printemps - Introduction - Lento",
+                                "work": "Le Sacre du printemps (The Rite of Spring), ballet in 2 parts for orchestra",
+                                "part": "1. The Adoration of the Earth. Introduction",
+                            },
+                            {
+                                "tracknumber": "9",
+                                "album": "Mahler: Kindertotenlieder ((Remastered))",
+                                "composer": "Katherine Kennicott Davis, Henry V. Onorati, Harry Simeone",
+                                "title": "Katherine Kennicott Davis, Henry V. Onorati, Harry Simeone: The Little Drummer Boy",
+                                "work": "Katherine Kennicott Davis, Henry",
+                                "part": "5. Onorati, Harry Simeone: The Little Drummer Boy",
+                            },
+                        ],
+                    ),
+                ],
+            )
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, preserve_nicknames=True)
+            ops = self._read_staged(prop_db)
+
+            # 1. Marriner CD04 unified Shostakovich Op. 35 across all 4 movements + 2. 2, fix
+            self.assertEqual(ops[("MarrinerCD04/01.flac", "PART")], ("update", "2. Andante rapsodico"))
+            for tn in ("02", "03", "04", "05"):
+                self.assertEqual(
+                    ops[(f"MarrinerCD04/{tn}.flac", "WORK")],
+                    ("update", "Piano Concerto No. 1, for piano, trumpet & strings, in C minor, Op. 35"),
+                )
+            self.assertEqual(ops[("MarrinerCD04/03.flac", "PART")], ("update", "2. Lento"))
+            self.assertEqual(ops[("MarrinerCD04/03.flac", "MOVEMENTNUMBER")], ("add", "2"))
+            self.assertEqual(ops[("MarrinerCD04/03.flac", "MOVEMENTTOTAL")], ("add", "4"))
+
+            # 2. Mixed studio/live album preserves (Live) in PART AND sets native LIVE=1
+            self.assertNotIn(("MixedLiveAlbum/01.flac", "PART"), ops)
+            self.assertEqual(ops[("MixedLiveAlbum/01.flac", "LIVE")], ("add", "1"))
+            self.assertEqual(ops[("MixedLiveAlbum/01.flac", "TITLE")], ("update", "Tabula rasa: 1. Ludus. Con moto (Live)"))
+
+            # 3. Horowitz TV relies on RECORDINGDATE + DISCSUBTITLE + LIVE across ALL tracks including T1-01 applause
+            for tn in ("01", "02", "03", "04"):
+                self.assertEqual(ops[(f"HorowitzTV/CD 1/{tn}.flac", "DISCSUBTITLE")], ("add", "Recorded January 2, 1968"))
+                self.assertEqual(ops[(f"HorowitzTV/CD 1/{tn}.flac", "RECORDINGDATE")], ("add", "1968-01-02"))
+                self.assertEqual(ops[(f"HorowitzTV/CD 1/{tn}.flac", "LIVE")], ("add", "1"))
+
+            # 4. Webern WORK+ARRANGER, Liszt S. 673, Argerich trailing surname, Pollini CD59/60/34, Piazzolla, Stravinsky, ALBUM, COMPOSER
+            self.assertEqual(
+                ops[("CloudAndOptionalFixes/01.flac", "WORK")],
+                ("update", "5 Movements for String Quartet, Op. 5 (Arr. by Webern for orch., 1929)"),
+            )
+            self.assertEqual(ops[("CloudAndOptionalFixes/01.flac", "ARRANGER")], ("add", "Anton Webern"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/01.flac", "ALBUM")], ("update", "Mahler: Kindertotenlieder (Remastered)"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/02.flac", "WORK")], ("update", "Weinen, Klagen, Sorgen, Zagen, S. 673"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/02.flac", "TITLE")], ("update", "Weinen, Klagen, Sorgen, Zagen, S. 673"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/03.flac", "WORK")], ("update", "Barcarolle in F sharp, Op. 60"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/03.flac", "PART")], ("remove_noise", None))
+            self.assertEqual(ops[("CloudAndOptionalFixes/04.flac", "WORK")], ("update", "Piano Sonata No. 28 in A major, Op. 101"))
+            self.assertEqual(
+                ops[("CloudAndOptionalFixes/05.flac", "TITLE")],
+                ("update", "Fantasy For Piano 4 Hands In F Minor, D. 940: I. Allegro Molto Moderato"),
+            )
+            self.assertEqual(
+                ops[("CloudAndOptionalFixes/06.flac", "PART")],
+                ("update", 'No. 10, "La cathédrale engloutie" (The Sunken Cathedral). Profondément calme'),
+            )
+            self.assertEqual(ops[("CloudAndOptionalFixes/07.flac", "WORK")], ("update", "Estaciones porteñas"))
+            self.assertEqual(ops[("CloudAndOptionalFixes/07.flac", "ARRANGER")], ("add", "Jarle Storløkken"))
+            self.assertEqual(
+                ops[("CloudAndOptionalFixes/08.flac", "ARTIST")],
+                ("update", "Igor Stravinsky; Columbia Symphony Orchestra"),
+            )
+            self.assertEqual(
+                ops[("CloudAndOptionalFixes/09.flac", "COMPOSER")],
+                ("update", "Katherine Kennicott Davis; Henry V. Onorati; Harry Simeone"),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
