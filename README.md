@@ -112,9 +112,11 @@ Stage CD rips or downloads in `<music_dir>_incoming` (outside Roon's watched lib
    ```bash
    # Guided end-to-end flow (stage -> review -> apply -> promote)
    .venv/bin/python ingest_incoming.py run               # online catalogs + AcoustID/Gemini if keys set
-   .venv/bin/python ingest_incoming.py run --with-roon   # also match against local Roon (e.g. streaming twin)
+   .venv/bin/python ingest_incoming.py run --with-roon   # match a Qobuz/TIDAL twin already in Roon (no settings toggle needed)
    .venv/bin/python ingest_incoming.py run --offline     # local hygiene & classical parsing only
    ```
+   *Tip (streaming twin):* If a Qobuz/TIDAL twin exists, add it to your Roon Library before running `stage --with-roon`. Streaming albums have no file tags, so Roon serves Roon Cloud metadata even while your global Import Settings stay on `Prefer file`.
+
    Or run each step individually (`apply` and `promote` default to dry-run until `--execute` is passed):
    ```bash
    .venv/bin/python ingest_incoming.py stage [--with-roon] [--offline] [--skip-acoustid] [--skip-gemini] [--review]
@@ -126,9 +128,9 @@ Stage CD rips or downloads in `<music_dir>_incoming` (outside Roon's watched lib
    `--approved-only` (or `--albums`) promotes finished albums in waves while leaving pending, `needs_edit`, or partially approved multi-disc sets in staging. `promote` verifies FLACs with `flac -t --silent` before moving and refuses destination overwrites.
 
 3. **Optional Pass 2 — Post-import Roon backfill (`backfill-roon`):**  
-   To write Roon Cloud's `WORK`/`SECTION`/`PART` and per-track credits into local files after Roon identifies an imported classical album:
-   - Set that album (or global Roon Import Settings temporarily) to **Prefer Roon** so Roon exposes cloud metadata rather than local tags.
-   - Run the scoped backfill (scans only the promoted or `--target` subfolder(s)):
+   To write Roon Cloud's `WORK`/`SECTION`/`PART` and per-track credits into newly promoted local files **without touching global Import Settings**:
+   - In Roon **Albums** (sorted by **Date Added** / **Recently Added**), select the new album(s) (multi-select works for batches) → **Edit → Metadata Preference** → set **Title**, **Track's Title**, **Multi-Part Composition Grouping**, and **Credits** to **Prefer Roon** → **Save**. *(Updates only those albums in seconds; the rest of your library stays on `Prefer file`.)*
+   - Run the scoped backfill (scans only promoted or `--target` subfolder(s); `reconcile_roon.py` warns automatically if Roon still echoes local titles):
      ```bash
      .venv/bin/python ingest_incoming.py backfill-roon [--target "Artist/Album"] [--review]
      .venv/bin/python ingest_incoming.py apply
@@ -136,7 +138,7 @@ Stage CD rips or downloads in `<music_dir>_incoming` (outside Roon's watched lib
      .venv/bin/python ingest_incoming.py apply --execute
      sudo systemctl start roonserver
      ```
-   - Switch the album (or Import Settings) back to **Prefer file** (see [Section 4](#4-recommended-roon-import-settings)).
+   - Select those same album(s) in Roon → **Edit → Metadata Preference** → revert to your library default (`Prefer file` / `Merge`) → **Save**.
 
 ---
 
@@ -238,7 +240,7 @@ Apply this profile in Roon **Settings → Library → Import Settings** as Step 
 | `examples/abcde.conf` | `abcde` CD-ripping config template (MusicBrainz DiscID/AlbumID, `folder.jpg`, verified FLAC) |
 | `docs/diagrams/` | Light and dark diagrams embedded in `README.md` |
 | `_agents/skills/music-enrichment/SKILL.md` | Agent runbook for this repository's workflows and safety checks |
-| `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`) |
+| `tests/` | Unit and synthetic-media test suite (`test_audio_io`, `test_build_proposed`, `test_apply_enrichment`, `test_boxset_tool`, `test_ingest_incoming`, `test_reconcile_roon`) |
 
 ## License
 

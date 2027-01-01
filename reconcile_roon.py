@@ -946,12 +946,104 @@ def run_roon_reconciliation(db_path: Path, roon_url: str = DEFAULT_ROON_URL) -> 
 
     conn.commit()
     conn.execute("ANALYZE;")
+    echo_albums = detect_local_tag_echo_albums(conn)
     conn.close()
     print(
         f"Roon reconciliation complete in {time.monotonic()-t0:.2f}s: "
         f"{matched_albums}/{len(local_albums)} music directories matched, {matched_tracks_total} tracks aligned to live Roon Core!",
         flush=True,
     )
+    echo_warn = format_local_tag_echo_warning(echo_albums, matched_albums)
+    if echo_warn:
+        print(echo_warn, flush=True)
+
+
+def detect_local_tag_echo_albums(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Return matched albums where Roon returned exact copies of local album + all aligned track titles.
+
+    Used to warn when Roon's `Prefer file` setting is likely echoing embedded local tags
+    instead of returning Roon Cloud metadata.
+    """
+    rows = conn.execute(
+        """
+        SELECT
+            r.album_id,
+            a.dir_path,
+            a.local_album,
+            r.roon_album_title,
+            r.local_title,
+            r.roon_clean_title
+        FROM roon_track_reconciliation r
+        JOIN albums a ON a.id = r.album_id
+        WHERE r.status != 'unmatched_track'
+          AND r.roon_clean_title IS NOT NULL
+        ORDER BY r.album_id, r.file_id
+        """
+    ).fetchall()
+
+    by_album: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        aid = int(row["album_id"])
+        info = by_album.setdefault(
+            aid,
+            {
+                "album_id": aid,
+                "dir_path": row["dir_path"],
+                "local_album": (row["local_album"] or "").strip(),
+                "roon_album_title": (row["roon_album_title"] or "").strip(),
+                "aligned_tracks": 0,
+                "comparable_tracks": 0,
+                "exact_echo_tracks": 0,
+            },
+        )
+        info["aligned_tracks"] += 1
+        lt = (row["local_title"] or "").strip()
+        rt = (row["roon_clean_title"] or "").strip()
+        if lt and rt:
+            info["comparable_tracks"] += 1
+            if lt == rt:
+                info["exact_echo_tracks"] += 1
+
+    echo_albums: list[dict[str, Any]] = []
+    for info in by_album.values():
+        if (
+            info["comparable_tracks"] > 0
+            and info["exact_echo_tracks"] == info["comparable_tracks"]
+            and info["local_album"]
+            and info["local_album"] == info["roon_album_title"]
+        ):
+            echo_albums.append(info)
+    return echo_albums
+
+
+def format_local_tag_echo_warning(
+    echo_albums: list[dict[str, Any]],
+    matched_albums: int,
+) -> str | None:
+    """Format a concise warning when Roon likely echoed local file tags under `Prefer file`."""
+    if not echo_albums:
+        return None
+    lines = [
+        f"[WARNING] Roon returned exact copies of local album + track titles on "
+        f"{len(echo_albums)}/{matched_albums} matched album(s) (`Prefer file` may be active):"
+    ]
+    for info in echo_albums[:5]:
+        lines.append(
+            f"  - {info['dir_path']} ({info['exact_echo_tracks']}/{info['comparable_tracks']} tracks identical)"
+        )
+    if len(echo_albums) > 5:
+        lines.append(f"  ... and {len(echo_albums) - 5} more album(s)")
+    if len(echo_albums) > 10:
+        lines.append(
+            "  To capture Roon Cloud metadata for a full-library audit, temporarily set "
+            "Roon Settings -> Library -> Import Settings to 'Prefer Roon', let Roon reindex, and re-run."
+        )
+    else:
+        lines.append(
+            "  To capture Roon Cloud metadata without touching global settings, select these album(s) in Roon -> "
+            "Edit -> Metadata Preference -> 'Prefer Roon' (or match a Qobuz/TIDAL twin with --with-roon), then re-run."
+        )
+    return "\n".join(lines)
 
 
 def realign_from_cached_roon(db_path: Path) -> None:

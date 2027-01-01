@@ -37,7 +37,7 @@ Use against an unwatched staging folder (`<music_dir>_incoming`, outside `<music
      --incoming-dir <music_dir>_incoming --music-dir <music_dir> \
      [--with-roon] [--offline] [--skip-acoustid] [--skip-gemini]
    ```
-   - `--with-roon`: match against a streaming twin already in local Roon Core.
+   - `--with-roon`: match against a streaming twin already in local Roon Core (streaming albums have no file tags, so Roon returns Roon Cloud metadata even while global Import Settings stay on `Prefer file`).
    - `--offline`: local hygiene, credit splitting, and classical parsing only.
 3. Review and approve in the web UI:
    ```bash
@@ -56,10 +56,10 @@ Use against an unwatched staging folder (`<music_dir>_incoming`, outside `<music
    - Prefer `--approved-only` (or `--albums <ids>`) for multi-album batches so pending, `needs_edit`, or partially approved multi-disc sets stay in staging.
 
 ### 2. Post-Import Roon Classical Backfill (Pass 2)
-Use when imported classical albums need Roon Cloud's `WORK`/`SECTION`/`PART` and per-track credits written back into local files:
+Use when newly imported local classical albums need Roon Cloud's `WORK`/`SECTION`/`PART` and per-track credits written into files **without changing global Import Settings**:
 
-1. Have the user set that album (or global Roon Import Settings temporarily) to **Prefer Roon** so Roon exposes cloud metadata rather than local file tags.
-2. Run a scoped backfill batch (scans only promoted or `--target` subfolder(s)):
+1. Have the user select the new album(s) in Roon **Recently Added** / **Albums** (multi-select works for batches) → **Edit → Metadata Preference** → set **Title**, **Track's Title**, **Multi-Part Composition Grouping**, and **Credits** to **Prefer Roon** → **Save**. *(Updates only those albums in seconds; the rest of the library stays on `Prefer file`.)*
+2. Run a scoped backfill batch (scans only promoted or `--target` subfolder(s); `reconcile_roon.py` warns automatically if Roon echoes local titles unchanged):
    ```bash
    .venv/bin/python ingest_incoming.py backfill-roon \
      --music-dir <music_dir> [--target "Artist/Album"] [--review]
@@ -70,7 +70,7 @@ Use when imported classical albums need Roon Cloud's `WORK`/`SECTION`/`PART` and
    .venv/bin/python ingest_incoming.py apply --execute
    sudo systemctl start roonserver
    ```
-4. Have the user switch the album (or Import Settings) back to **Prefer file**.
+4. Have the user select those same album(s) in Roon → **Edit → Metadata Preference** → revert to library defaults (`Prefer file` / `Merge`) → **Save**.
 
 ### 3. Multi-Disc Box Sets (`boxset_tool.py`)
 Supports `flat_split`, `consolidate`, and `in_place` layouts across FLAC, DSF, and MP4/M4A:
