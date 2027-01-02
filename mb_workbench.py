@@ -198,6 +198,17 @@ class WorkbenchApp:
         self.store = store or WorkbenchStore(self.workbench_db)
 
 
+def is_allowed_origin(origin: str) -> bool:
+    """Allow this machine and the MusicBrainz sites that the userscript runs on."""
+    if origin in ("https://musicbrainz.org", "https://beta.musicbrainz.org"):
+        return True
+    try:
+        parsed = urllib.parse.urlsplit(origin)
+    except ValueError:
+        return False
+    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+
+
 def make_handler(app: WorkbenchApp) -> type[BaseHTTPRequestHandler]:
     class WorkbenchHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -208,12 +219,7 @@ def make_handler(app: WorkbenchApp) -> type[BaseHTTPRequestHandler]:
         def _send_cors_headers(self) -> None:
             origin = self.headers.get("Origin") or "*"
             # Allow localhost & MusicBrainz web origins for the Tampermonkey userscript bridge
-            allowed = (
-                origin == "*"
-                or origin.startswith("http://127.0.0.1")
-                or origin.startswith("http://localhost")
-                or origin in ("https://musicbrainz.org", "https://beta.musicbrainz.org")
-            )
+            allowed = origin == "*" or is_allowed_origin(origin)
             self.send_header("Access-Control-Allow-Origin", origin if allowed else "http://127.0.0.1")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")

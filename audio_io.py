@@ -11,6 +11,7 @@ import hashlib
 import re
 import struct
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -413,6 +414,20 @@ def dsf_audio_fingerprint(path: Path) -> dict[str, Any]:
         "audio_bytes": audio_end - 28,
         "audio_sha256": h.hexdigest(),
     }
+
+
+def roon_stop_hint() -> str:
+    """How to stop Roon's library server on this platform."""
+    if sys.platform == "darwin":
+        return "quit Roon and Roon Server, including the menu bar icon"
+    return "`sudo systemctl stop roonserver`"
+
+
+def roon_start_hint() -> str:
+    """How to start Roon's library server again on this platform."""
+    if sys.platform == "darwin":
+        return "reopen Roon or Roon Server"
+    return "`sudo systemctl start roonserver`"
 
 
 def verify_flac_stream(path: Path) -> bool:

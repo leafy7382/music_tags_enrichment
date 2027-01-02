@@ -42,7 +42,8 @@ Standard auto-taggers break down on mixed classical and lossless libraries:
 
 - Every step through `review_ui.py` is read-only toward audio files. `apply_enrichment.py` writes only rows with `review_decision = 'approved'` (using `reviewer_override` when set).
 - Every file write checks `file_size` and `mtime_ns`, saves a pre-write JSON tag snapshot (plus raw pre-strip FLAC backups) outside the music folder, logs results to `execution_ledger.db`, stops on the first error (`--max-errors 1`), and supports `--rollback`.
-- Live writes abort if `roonserver` is active (`--allow-roon-running` is for unwatched staging folders only).
+- Live writes abort if `flac` or `ffmpeg` is needed but missing, and a file whose write or verification fails is restored from a temporary full copy.
+- Live writes abort if `roonserver` is active, checked through systemd and running processes. On macOS, quit Roon and Roon Server wherever the steps below use `systemctl` (`--allow-roon-running` is for unwatched staging folders only).
 - Post-write audio verification by format:
   - **FLAC (`phase1_flac`):** unchanged audio MD5, `flac -t --silent`, and tag/cover read-back.
   - **ALAC → FLAC (`phase2_alac_to_flac`):** audio-only `ffmpeg -map 0:a:0 -f md5` bit-exact PCM match and `flac -t --silent`; original `.m4a` files are archived, not deleted.
@@ -62,6 +63,11 @@ sudo apt update && sudo apt install -y flac ffmpeg python3-venv
 sudo apt install -y abcde cdparanoia cd-discid glyrc \
   libmusicbrainz-discid-perl libwebservice-musicbrainz-perl
 cp examples/abcde.conf ~/.abcde.conf
+```
+
+On macOS, install the required tools with Homebrew:
+```bash
+brew install flac ffmpeg
 ```
 
 ### 2. Python Environment & Staging Folder

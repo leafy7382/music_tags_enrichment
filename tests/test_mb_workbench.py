@@ -35,7 +35,7 @@ if HAS_REQUESTS:
         render_release_add_html,
         validate_release_draft_preflight,
     )
-    from mb_workbench import WorkbenchApp, make_handler
+    from mb_workbench import WorkbenchApp, is_allowed_origin, make_handler
     from mb_workbench_store import WorkbenchStore
 
 
@@ -422,6 +422,28 @@ class TestWorkPartExtractionAndBridgeQueue(unittest.TestCase):
             self.assertEqual(cached["mbid"], new_lmbid)
             reloaded = store.get_draft(saved["draft_id"])
             self.assertEqual(reloaded["labels"][0]["mbid"], new_lmbid)
+
+
+@unittest.skipUnless(HAS_REQUESTS, "requests not installed (optional for mb_workbench.py)")
+class TestAllowedOrigins(unittest.TestCase):
+    def test_only_local_and_musicbrainz_origins_are_allowed(self) -> None:
+        for origin in (
+            "http://127.0.0.1:8781",
+            "http://localhost",
+            "http://localhost:8781",
+            "https://musicbrainz.org",
+            "https://beta.musicbrainz.org",
+        ):
+            self.assertTrue(is_allowed_origin(origin), origin)
+        for origin in (
+            "http://localhost.attacker.example",
+            "http://127.0.0.1.attacker.example",
+            "http://localhost:80@attacker.example",
+            "https://musicbrainz.org.attacker.example",
+            "http://[broken",
+            "null",
+        ):
+            self.assertFalse(is_allowed_origin(origin), origin)
 
 
 @unittest.skipUnless(HAS_REQUESTS, "requests not installed (optional for mb_workbench.py)")
