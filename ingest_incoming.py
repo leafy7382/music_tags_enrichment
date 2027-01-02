@@ -586,6 +586,7 @@ def cmd_stage(args: argparse.Namespace) -> Path:
             "--source-db", str(catalog_db),
             "--cache-db", str(cache_db),
             "--out-db", str(prop_db),
+            *(["--short-titles"] if getattr(args, "short_titles", False) else []),
         ],
     )
     if rc != 0:
@@ -1089,6 +1090,7 @@ def cmd_backfill_roon(args: argparse.Namespace) -> Path:
             "--source-db", str(catalog_db),
             "--cache-db", str(cache_db),
             "--out-db", str(prop_db),
+            *(["--short-titles"] if getattr(args, "short_titles", False) else []),
         ],
     )
     if rc != 0:
@@ -1238,6 +1240,7 @@ def _add_stage_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--gemini-key", default=None, help="Optional Gemini API key (or set GEMINI_API_KEY).")
     p.add_argument("--gemini-model", default=None, help="Optional Gemini Decision model override.")
     p.add_argument("--skip-gemini", action="store_true", help="Skip Gemini adjudication even if GEMINI_API_KEY is set.")
+    p.add_argument("--short-titles", action="store_true", help="Propose short classical TITLEs for small displays; WORK and PART keep the full names.")
     p.add_argument("--bind", default="127.0.0.1", help="Review UI bind address (default: 127.0.0.1).")
     p.add_argument("--port", type=int, default=8780, help="Review UI HTTP port (default: 8780).")
 
@@ -1316,6 +1319,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bf.add_argument("--gemini-key", default=None)
     p_bf.add_argument("--gemini-model", default=None)
     p_bf.add_argument("--skip-gemini", action="store_true")
+    p_bf.add_argument("--short-titles", action="store_true", help="Propose short classical TITLEs for small displays; WORK and PART keep the full names.")
     p_bf.add_argument("--review", action="store_true", help="Open review_ui.py immediately after staging the backfill batch.")
     p_bf.add_argument("--bind", default="127.0.0.1")
     p_bf.add_argument("--port", type=int, default=8780)

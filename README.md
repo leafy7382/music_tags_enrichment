@@ -30,7 +30,7 @@ Standard auto-taggers break down on mixed classical and lossless libraries:
 - **Dates & Performance Context:** `DATE` is the edition release/reissue date (consistent across all discs of a box set). `ORIGINALDATE` is the original release or recording year. Per-track performance details use Roon-native tags: `RECORDINGDATE`, `RECORDINGLOCATION`, `LIVE=1`, and `DISCSUBTITLE` (for multi-disc dated recitals).
 - **Credits & Multi-Value:** Performers go in `ARTIST` and `ALBUMARTIST`; non-performing composers go strictly in `COMPOSER`; production and arrangement credits go in `PRODUCER`, `ENGINEER`, and `ARRANGER`. FLAC (Vorbis) and DSF (ID3v2.4 UTF-8) use native multi-value tags while keeping entries in `audio_io.NEVER_SPLIT` intact (disable with `--no-split-multivalue`).
 - **Text Hygiene:** NFC Unicode normalization, ISO date cleanup, barcode/catalog-number validation, genre normalization, double-parenthesis `ALBUM` cleanup (`((Remastered))` → `(Remastered)`), and canonical entity/label names.
-- **Classical Hierarchy & Roon Display:** Dual tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple Music / Picard (`MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`), plus synced `WORK: PART` (or `WORK — SECTION: PART`) `TITLE` tags, preserved nicknames, and normalized `- attacca` endings. Because Roon's album screen displays `WORK` → `SECTION` → `PART` and hides `TITLE` on multi-part tracks, `(Live)` on mixed studio/live albums and arrangement qualifiers (such as Webern's 1929 orchestral arrangement of Op. 5) stay in `WORK`/`PART` rather than `TITLE` alone:
+- **Classical Hierarchy & Roon Display:** Dual tags for Roon (`WORK`, `SECTION`, numbered `PART`) and Apple Music / Picard (`MOVEMENTNAME`, `MOVEMENTNUMBER`, `MOVEMENTTOTAL`, `GROUPING`), plus synced `WORK: PART` (or `WORK — SECTION: PART`) `TITLE` tags, preserved nicknames, and normalized `- attacca` endings. Because Roon's album screen displays `WORK` → `SECTION` → `PART` and hides `TITLE` on multi-part tracks, `(Live)` on mixed studio/live albums and arrangement qualifiers (such as Webern's 1929 orchestral arrangement of Op. 5) stay in `WORK`/`PART` rather than `TITLE` alone. For players that show only `TITLE`, [short titles](#6-short-titles-for-small-displays) are available:
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/classical-hierarchy-dark.webp">
@@ -120,7 +120,7 @@ Stage CD rips or downloads in `<music_dir>_incoming` (outside Roon's watched lib
 
    Or run each step individually (`apply` and `promote` default to dry-run until `--execute` is passed):
    ```bash
-   .venv/bin/python ingest_incoming.py stage [--with-roon] [--offline] [--skip-acoustid] [--skip-gemini] [--review]
+   .venv/bin/python ingest_incoming.py stage [--with-roon] [--offline] [--skip-acoustid] [--skip-gemini] [--short-titles] [--review]
    .venv/bin/python ingest_incoming.py review [--batch-dir <path>] [--port 8780]
    .venv/bin/python ingest_incoming.py apply [--execute] [--albums 1,3] [--phase all]
    .venv/bin/python ingest_incoming.py promote [--execute] [--approved-only] [--albums 1,3] [--cleanup-appledouble]
@@ -149,7 +149,7 @@ Capture full cloud data from all sources (including Roon) first, verify accuracy
 
 1. **Catalog & capture full cloud data (read-only):** Temporarily set Roon **Settings → Library → Import Settings** (album/track titles, composition/part grouping, dates, credits) to **Prefer Roon** and wait for Roon to reindex. Without this, Roon's Browse API echoes local tags instead of returning Roon Cloud data. Then run `catalog_music.py`, `reconcile_catalogs.py`, optional `reconcile_acoustid.py`, and `reconcile_roon.py`.
 2. **Adjudicate releases (optional):** Run `adjudicate_gemini_decision.py` to gate wrong recordings of the same work.
-3. **Stage & cross-check proposals (read-only):** Build `proposed_enrichment.db` with `build_proposed_enrichment.py` (`--polish-classical-works` alongside full enrichment, or `--classical-polish-only` for classical work/part/title and Roon-native performance tag cleanup; `--no-preserve-nicknames` omits copying quoted nicknames from `TITLE`). Cross-check proposals against Roon Full Cloud and external catalogs (keeping real fixes, rejecting cloud errors/typos) and check Roon UI multi-part visibility (zero work splits; no hidden `(Live)` or arrangement info).
+3. **Stage & cross-check proposals (read-only):** Build `proposed_enrichment.db` with `build_proposed_enrichment.py` (`--polish-classical-works` alongside full enrichment, or `--classical-polish-only` for classical work/part/title and Roon-native performance tag cleanup; `--no-preserve-nicknames` omits copying quoted nicknames from `TITLE`; `--short-titles` proposes [short titles for small displays](#6-short-titles-for-small-displays)). Cross-check proposals against Roon Full Cloud and external catalogs (keeping real fixes, rejecting cloud errors/typos) and check Roon UI multi-part visibility (zero work splits; no hidden `(Live)` or arrangement info).
 4. **Human review:** Inspect and approve changes in `review_ui.py` (`http://127.0.0.1:8780`).
 5. **Apply & verify:** Run `apply_enrichment.py --dry-run` (and optional `--sandbox-dir` pilot), stop `roonserver`, run `--apply-live --i-have-confirmed-live-writes`, confirm `0` failures and unchanged audio hashes, restart `roonserver`, and re-catalog into `music_catalog_post.db`.
 6. **Switch Roon Import Settings & spot-check:** Apply the production `Prefer file` + `Merge` profile in [Section 4](#4-recommended-roon-import-settings), wait ~15–30 seconds, and spot-check live albums and composer composition counts in Roon.
@@ -165,7 +165,7 @@ ACOUSTID_API_KEY=... .venv/bin/python reconcile_acoustid.py --db music_catalog.d
 GEMINI_API_KEY=... .venv/bin/python adjudicate_gemini_decision.py --db music_catalog.db --cache reconcile_cache.db
 
 # 3. Stage proposals & cross-check
-.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --cache-db reconcile_cache.db --out-db proposed_enrichment.db [--polish-classical-works]
+.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --cache-db reconcile_cache.db --out-db proposed_enrichment.db [--polish-classical-works] [--short-titles]
 # Or classical polish only:
 .venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --out-db proposed_classical_polish.db --classical-polish-only [--no-preserve-nicknames]
 
@@ -246,6 +246,42 @@ Local Web UI (`http://127.0.0.1:8781`), CLI, and Tampermonkey/Violentmonkey user
 .venv/bin/python mb_workbench.py plan-works <album_id_or_folder> --match-mb --out work_plan.json
 .venv/bin/python mb_workbench.py seed-release <album_id_or_folder> --out seed.html
 ```
+
+---
+
+### 6. Short Titles for Small Displays
+
+Roon shows `WORK` and `PART`, but most car stereos, portable players, and phone apps show only `TITLE` and cut it off. Every movement of a concerto then looks the same: `Violin Concerto in D major, O…`.
+
+`--short-titles` proposes a `TITLE` that starts with the composer and leaves out the key. `WORK` and `PART` keep the full names, so nothing is lost in Roon.
+
+| `COMPOSER` | `WORK` | `PART` | Short `TITLE` |
+| --- | --- | --- | --- |
+| `Ludwig van Beethoven` | `Violin Concerto in D major, Op. 61` | `2. Larghetto` | `Beethoven: Violin Concerto op.61 - II` |
+| `Ludwig van Beethoven` | `Symphony No. 6 in F major, Op. 68 "Pastoral"` | `5. Allegretto` | `Beethoven: Symphony 6 op.68 "Pastoral" - V` |
+| `Ludwig van Beethoven` | `Sonata for Violin and Piano No. 2 in A major, Op. 12 No. 2` | `1. Allegro vivace` | `Beethoven: Violin Sonata 2 op.12 no.2 - I` |
+| `Wolfgang Amadeus Mozart` | `Piano Sonata No. 2 in F major, K. 280 (K. 189e)` | `3. Presto` | `Mozart: Piano Sonata 2 K. 280 - III` |
+| `Johann Sebastian Bach` | `Suite for Cello Solo No. 5 in C minor, BWV 1011` | `4. Sarabande` | `Bach: Cello Suite 5 BWV 1011 - 4. Sarabande` |
+| `Franz Schubert` | `Winterreise, song cycle for voice & piano, D. 911 (Op. 89)` | `5. Der Lindenbaum` | `Schubert: Winterreise D. 911 - 5. Der Lindenbaum` |
+| `Richard Strauss` | `Violin Sonata in E-flat major, Op. 18` | `2. Improvisation (Live)` | `R. Strauss: Violin Sonata op.18 - II (Live)` |
+| `Carl Philipp Emanuel Bach` | `Flute Concerto in D minor, Wq. 22` | `3. Allegro di molto` | `C.P.E. Bach: Flute Concerto Wq. 22 - III` |
+
+- **Composer:** The surname, with initials only for a less famous namesake: `Bach` is Johann Sebastian and `Schumann` is Robert, while every Strauss gets initials.
+- **Work:** Number, catalog number, then nickname. English, German, French, Japanese, and Chinese keys are left out.
+- **Movement:** Only the number in sonatas, concertos, symphonies, and chamber works such as quartets, whose movements are mostly named after a tempo. Songs, arias, dances, and variations keep their names.
+- **Left alone:** Tracks without `COMPOSER`, `WORK`, or `PART`; titles with details that those tags lack, such as `(1962 Recording)`; and titles that would not be unique in their folder.
+
+The option is off by default, and every title is a proposal that you review. Approve it together with `WORK` and `PART`, or the full names are lost. Once written, short titles are kept by later runs without the option, unless `--polish-classical-works` corrects the track's `WORK` or `PART`.
+
+```bash
+# New albums
+.venv/bin/python ingest_incoming.py stage --short-titles
+
+# Files that already have WORK and PART: classical tag cleanup and short titles only
+.venv/bin/python build_proposed_enrichment.py --source-db music_catalog.db --out-db proposed_short_titles.db --classical-polish-only --short-titles
+```
+
+The movement comes last, so a display that fits fewer than about 40 characters may cut it off.
 
 ---
 

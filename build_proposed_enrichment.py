@@ -3782,6 +3782,359 @@ def _is_composer_or_album_work(
     return False
 
 
+# ---------- Short TITLEs for small displays ----------
+#
+# WORK "Violin Concerto in D major, Op. 61" + PART "2. Larghetto" -> TITLE "Beethoven: Violin Concerto op.61 - II"
+# README.md ("Short Titles for Small Displays") explains the format, and its examples are run as tests.
+
+_NOTE_NAME = r"[A-H](?:\s*-?\s*(?:flat|sharp)|[♭♯b#])?"
+_CATALOG_LETTERS = r"bwv|k\.?v?|d|s|rv|hwv|fwv|bv|woo|wq|l|m|b|sz|sf"
+_CATALOG_PREFIX = rf"(?:op(?:us)?|posth|hob|{_CATALOG_LETTERS})\b"
+# "in D major", "in Ab" before a catalog number, "B-Dur", "en la bémol majeur", "ト長調"
+MUSICAL_KEY_RE = re.compile(
+    r"(?:\s*,)?\s+(?:in\s+)?[A-H](?:is|es|s)?[\s-](?:dur|moll)\b"
+    rf"|(?:\s*,)?\s+in\s+{_NOTE_NAME}[\s-]*(?:major|minor|maj|min)\b\.?"
+    rf"|(?:\s*,)?\s+in\s+{_NOTE_NAME}(?=\s*(?:$|[,;:(\[\"“”'-]|\.(?!\d)|{_CATALOG_PREFIX}))"
+    r"|(?:\s*,)?\s+en\s+(?:ut|do|r[eé]|mi|fa|sol|la|si)(?:\s+(?:b[eé]mol|di[eè]se|b))?\s+(?:majeur|mineur)\b"
+    r"|\s*[嬰変]?[ハニホヘトイロ][長短]調|\s*[降升]?[A-G][♭♯]?[大小][調调]",
+    re.I,
+)
+_LEADING_KEY_RE = re.compile(rf"^(?:{_NOTE_NAME}[\s-]*(?:major|minor)|[A-H](?:is|es|s)?[\s-](?:dur|moll))\b\s*[.,:;–-]\s*(?=\S)", re.I)
+_WORK_CATALOG_RE = re.compile(
+    r"(?:\s*,)?\s*(?<![\w.])(?:"
+    r"op(?:us)?\.?\s*(?:posth\.?\s*)?\d+(?:bis|ter|[a-z])?(?:\s*[/-]\s*\d+|\s*,?\s*(?:no|nr)\.?\s*\d+)?"
+    rf"|(?:{_CATALOG_LETTERS})\.?\s*\d+[a-z]?"
+    r"|hob\.?\s*[IVX]+[a-z]?\s*[:/]\s*\d+"
+    r"|作品\s*\d+(?:\s*の\s*\d+)?"
+    r")(?![\w])",
+    re.I,
+)
+# ("Tempest"), (-Cuckoo-), 'Sonata Facile', “The Hunt”, ≪雨の歌≫
+_WORK_NICKNAME_RE = re.compile(r"\(\s*[\"“'-]\s*([^\"”()]+?)\s*[\"”'-]\s*\)|(?<!\w)'([^']+)'(?!\w)|“([^”]+)”|≪([^≫]+)≫")
+# "Sonata for Violin and Piano No. 2" -> "Violin Sonata No. 2"
+_INSTRUMENT_WORK_RE = re.compile(
+    r"^(Concerto|Sonata|Suite|Partita)\s+for\s+(Solo\s+)?"
+    r"(Piano|Violin|Viola|Cello|Flute|Oboe|Clarinet|Horn|Trumpet|Organ|Keyboard)(\s+Solo)?"
+    rf"(?:\s+(?:and|&)\s+(?:Orchestra|Piano))?(?=\s*(?:$|No\b|\"|,?\s*{_CATALOG_PREFIX}))",
+    re.I,
+)
+# Says how a collection is scored, as in "Songs without Words (6) for piano, Book 1"
+_WORK_SCORING_RE = re.compile(
+    r"\s*\(\d+\)(?=\s|$)|(?:,\s*(?:song cycle|suite))?,?\s+for\s+(?:voice\s+(?:&|and)\s+piano|piano|keyboard)\b"
+    r"(?!\s*(?:\)|&|and\b|duo|duet|trio|four|left|right|\d))",
+    re.I,
+)
+# Movements of these works are usually named after a tempo, so their number says enough
+_NUMBERED_MOVEMENT_WORK_RE = re.compile(
+    r"symphon|sinfoni|sonat|concert(?!\s+suite)|konzert|quartet|quintet|sextet|septet|octet|\btrio\b"
+    r"|協奏曲|协奏曲|交響曲|交响曲|ソナタ|奏鳴曲|奏鸣曲|[三四五六七八]重奏",
+    re.I,
+)
+_ROMAN_BY_INT = {v: k for k, v in ROMAN_MAP.items() if v <= 12}
+# "(Live)" or "(Arr. Busoni)" tells two recordings apart, so it stays
+_VERSION_WORDS = r"\blive\b|\barr|\bbearb|\bversion"
+# Who a shared surname means without initials. Nobody owns "Strauss"
+_SURNAME_OWNERS = {
+    "Bach": "Johann Sebastian Bach",
+    "Couperin": "François Couperin",
+    "Haydn": "Joseph Haydn",
+    "Mozart": "Wolfgang Amadeus Mozart",
+    "Scarlatti": "Domenico Scarlatti",
+    "Schumann": "Robert Schumann",
+    "Strauss": "",
+}
+_DOUBLE_SURNAMES = ("Vaughan Williams", "Barrios Mangoré")
+
+
+def _tidy_short_text(text: str) -> str:
+    """Clean up the brackets, commas, and dashes that are left after parts of a name were removed."""
+    text = re.sub(r"\(\s*\)|\[\s*\]", "", text)
+    text = re.sub(r"\s+([,;:])", r"\1", text)
+    text = re.sub(r"([,;:])(?:\s*[,;:])+", r"\1", text)
+    text = re.sub(r",\s*(?=\")", " ", text)
+    text = re.sub(r"[\s,]+No\.\s*$", "", text)  # a movement number was split off WORK
+    return " ".join(text.split()).strip(" ,;:-–—")
+
+
+def _composer_surname(name: str) -> str:
+    """Return a surname, with initials if it usually means someone else: "Bach", but "C.P.E. Bach"."""
+    name = canonicalize_composer_token(name) or ""
+    if CJK_KANA_RE.search(name):
+        return name
+    if "," in name:
+        last, first = (x.strip() for x in name.split(",", 1))
+        name = canonicalize_composer_token(f"{first} {last}") or ""
+    for double in _DOUBLE_SURNAMES:
+        if name.endswith(double):
+            return double
+    words = name.split()
+    suffix = f" {words.pop()}" if len(words) > 2 and words[-1] in ("I", "II", "III", "Jr.", "Sr.") else ""
+    if len(words) < 2:
+        return name
+    surname = words[-1]
+    if _SURNAME_OWNERS.get(surname, name) not in (name, f"J. S. {surname}", f"J.S. {surname}"):
+        initials = "".join(f"{w[0]}." for w in re.split(r"[\s.-]+", " ".join(words[:-1])) if w)
+        return f"{initials} {surname}{suffix}"
+    return surname + suffix
+
+
+def short_composer_name(composer: str | None) -> str:
+    """Return the surnames of up to two composers, such as "Beethoven" or "Bach/Busoni"."""
+    names = [n.strip() for n in re.split(r"[;/]|\s+&\s+", composer or "") if n.strip()]
+    if len(names) == 1 and "," in names[0]:
+        parts = [n.strip() for n in names[0].split(",")]
+        if all(" " in n for n in parts):  # "Pyotr Tchaikovsky, Felix Mendelssohn", but not "Bach, Johann Sebastian"
+            names = parts
+    surnames = dedup_preserve([s for s in map(_composer_surname, names[:2]) if s])
+    if len(surnames) == 1 and len(surnames[0]) == 2 and not CJK_KANA_RE.search(surnames[0]):
+        return names[0]  # "He" alone does not look like a name
+    return "/".join(surnames)
+
+
+def _without_composer_prefix(text: str, composer: str | None) -> str:
+    """Remove "J.S. Bach: " from the start of a title or work if it means the same composer as COMPOSER."""
+    prefix = re.match(r"^\s*([^:]{2,40}):\s*(?=\S)", text)
+    if prefix and short_composer_name(prefix.group(1)) == short_composer_name(composer):
+        return text[prefix.end():]
+    return text
+
+
+def short_work_name(work: str, composer: str | None = None) -> str:
+    """Shorten a WORK for display: no key, then number, catalog number, and nickname.
+
+    'Symphony #6 In F, Op. 68, "Pastoral"' becomes 'Symphony 6 op.68 "Pastoral"'.
+    """
+    text = _without_composer_prefix(short_work_spelling(work), composer)
+    for name in filter(None, short_composer_name(composer).split("/")):
+        surname = re.escape(name.split(". ")[-1])
+        text = re.sub(rf"^{surname}\s+(?=\w)|(?<=\w)\s+{surname}$", "", text, flags=re.I)
+
+    text = re.sub(r'^"([^"]+)"', r"\1", text)  # a quoted name at the start is the work, not its nickname
+    text = _WORK_NICKNAME_RE.sub(lambda m: f' "{next(g for g in m.groups() if g)}"', text)
+    text = re.sub(r'"([^"]+)"', lambda m: f'"{m.group(1).strip(" ,")}"', text)
+    text = MUSICAL_KEY_RE.sub("", text)
+
+    def instrument_first(m: re.Match[str]) -> str:
+        form, solo_before, instrument, solo_after = m.groups()
+        # Unlike suites and partitas, sonatas usually have an accompaniment
+        solo = "Solo " if form.lower() == "sonata" and (solo_before or solo_after) else ""
+        return f"{solo}{instrument.capitalize()} {form.capitalize()}"
+
+    text = _INSTRUMENT_WORK_RE.sub(instrument_first, text)
+    if not _NUMBERED_MOVEMENT_WORK_RE.search(text):
+        text = _WORK_SCORING_RE.sub("", text)
+
+    catalog = _WORK_CATALOG_RE.search(text)
+    label = ""
+    if catalog:
+        label = re.sub(r"^op(?:us)?\.?\s*", "op.", catalog.group(0).strip(" ,"), flags=re.I)
+        label = re.sub(r"[\s,]+(?:no|nr)\.?\s*(?=\d)", " no.", label, flags=re.I)
+        before, after = text[: catalog.start()].rstrip(" ,"), text[catalog.end():]
+        nickname = re.search(r',?\s"[^"]+"$', before)
+        if nickname:
+            before, after = before[: nickname.start()], f"{nickname.group(0).lstrip(',')} {after}"
+        # Other catalogs, as in "K. 280 (K. 189e)", add nothing here
+        after = re.sub(r"\(\s*[A-Za-z]{1,4}\.?\s*[A-Z]?\d[^()]*\)", "", after)
+        text = f"{before} \0 {_WORK_CATALOG_RE.sub('', after)}"  # \0 protects "no." in the label
+    text = re.sub(r"\bNo\.\s*(\d+)\.?(?!\d)", r"\1", text, flags=re.I)
+    return _tidy_short_text(text.replace("\0", label))
+
+
+def short_work_spelling(work: str) -> str:
+    """Return WORK with uniform numbering, so spelling variants of one work are not taken for two works."""
+    return re.sub(r"(?:#|\b(?:no|nr)\b\.?|\bn°)\s*(?=\d)", "No. ", clean_unicode_text(work), flags=re.I)
+
+
+def _short_movement_names(work: str, part: str) -> list[str]:
+    """Return the shortest name of a movement, then its number and name.
+
+    "2. Larghetto" is just "II" in a concerto, but "5. Der Lindenbaum" keeps its name in a song cycle.
+    """
+    part = clean_unicode_text(part)
+    lead = re.match(r"^(\d+|[IVX]+)\s*[.)]\s*(?:[IVX]+\s*[.:]\s*)?(?=\S)", part)
+    number = lead.group(1) if lead else ""
+    movement = part[lead.end():] if lead else part
+    if len(movement) > 40:
+        # Long brackets usually hold a translation or a second tempo marking
+        details = rf"\s*\((?![^()]*(?:{_VERSION_WORDS}|\d))[^()]*\)"
+        movement = re.sub(details, "", movement, flags=re.I).strip() or movement
+    bracketed = re.search(r"\s*\[([^\[\]]+)\]$", movement)
+    if bracketed and strip_accents_lower(bracketed.group(1)) in strip_accents_lower(work):
+        movement = movement[: bracketed.start()]
+    movement = re.sub(r"(?<=\S)\s*[-–—,]?\s*[(\[]?\battacca\b[:.]?[)\]]?\s*$", "", movement, flags=re.I)
+    without_key = _tidy_short_text(_LEADING_KEY_RE.sub("", MUSICAL_KEY_RE.sub("", movement)))
+    # In "1. in E flat major", the key is the only name there is
+    movement = without_key or _tidy_short_text(movement)
+
+    full = f"{number}. {movement}" if number else movement
+    if not number or not _NUMBERED_MOVEMENT_WORK_RE.search(work):
+        return [full]
+    short = _ROMAN_BY_INT.get(int(number), number) if number.isdigit() else number
+    joined = re.findall(r"[;/–-]\s*([IVX]+)\s*\.", movement)  # "III. Allegro; IV. Finale"
+    if joined:
+        short += f"-{joined[-1]}"
+    version = re.search(rf"\s*\([^()]*(?:{_VERSION_WORDS})[^()]*\)", movement, re.I)
+    if version:
+        short += version.group(0)
+    return [short, full]
+
+
+def short_title_variants(
+    work: str, part: str, section: str | None, composer: str | None
+) -> list[tuple[str, list[str]]]:
+    """Return (work name, titles) pairs, shortest first, to choose from if the shortest title is not unique."""
+    surname = short_composer_name(composer)
+    variants = []
+    for name in dedup_preserve([short_work_name(work, composer), clean_unicode_text(work)]):
+        start = name if not surname or name.startswith(surname) else f"{surname}: {name}"
+        if section:
+            start += f", {clean_unicode_text(section)}"
+        variants.append((name, [f"{start} - {movement}" for movement in _short_movement_names(work, part)]))
+    return variants
+
+
+def short_title(work: str, part: str, section: str | None, composer: str | None) -> str:
+    """Return the shortest TITLE for a movement, such as "Beethoven: Violin Concerto op.61 - II"."""
+    return short_title_variants(work, part, section, composer)[0][1][0]
+
+
+def is_short_title(title: str | None, work: str | None, part: str | None, section: str | None) -> bool:
+    """Return whether `title` was made by this tool, so that other rules leave it alone."""
+    if not (title and work and part):
+        return False
+    # Trust the composer in the title, because COMPOSER may have been respelled since
+    composer = title.split(": ", 1)[0]
+    return any(title in titles for _, titles in short_title_variants(work, part, section, composer))
+
+
+def _title_detail_is_kept(title: str, *kept: str | None) -> bool:
+    """Return whether every word and number of `title` is also in the `kept` tags."""
+    def words(text: str) -> set[str]:
+        found = set()
+        for word in strip_accents_lower(re.sub(r"(?<=[A-Za-z])(?=\d)", " ", text)).split():
+            roman = ROMAN_MAP.get(word.upper())
+            found.add(str(roman) if roman else str(int(word)) if word.isdecimal() else word)
+        return found
+
+    return words(title) <= words(" ".join(k for k in kept if k))
+
+
+def _names_a_movement(tags: dict[str, str | None]) -> bool:
+    """Return whether COMPOSER, WORK, and PART are good enough to make a title from."""
+    work, part, title, composer = (tags.get(k) or "" for k in ("WORK", "PART", "TITLE", "COMPOSER"))
+    if not (work and part and title and short_composer_name(composer)):
+        return False
+    if canonicalize_composer_token(work) in ALL_CLASSICAL_COMPOSERS.values() or _title_detail_is_kept(work, composer):
+        return False  # WORK is just a composer
+    plain_work = strip_accents_lower(work)
+    if plain_work == strip_accents_lower(tags.get("ALBUM") or "") and plain_work not in strip_accents_lower(title):
+        return False  # WORK was probably guessed from the album name
+    bare_work, bare_part = (strip_accents_lower(MUSICAL_KEY_RE.sub("", v)) for v in (work, part))
+    for surname in short_composer_name(composer).split("/"):
+        bare_work = bare_work.removesuffix(f" {strip_accents_lower(surname)}")
+    return bare_work not in bare_part and bare_part not in bare_work  # otherwise PART just repeats WORK
+
+
+def _choose_short_titles(tracks: dict[int, dict[str, str | None]]) -> dict[int, str]:
+    """Return the shortest title for each track of an album folder that still tells works and movements apart."""
+    variants = {
+        fid: short_title_variants(t["WORK"], t["PART"], t.get("SECTION"), t.get("COMPOSER"))
+        for fid, t in tracks.items()
+    }
+    works_by_name: dict[str, set[str]] = defaultdict(set)
+    for fid, options in variants.items():
+        for name, _ in options:
+            works_by_name[name].add(strip_accents_lower(short_work_spelling(tracks[fid]["WORK"])))
+    titles = {
+        fid: next((t for name, t in options if len(works_by_name[name]) == 1), options[-1][1])
+        for fid, options in variants.items()
+    }
+    shortest = Counter(t[0] for t in titles.values())
+    # Two tracks of one movement need its name as well
+    return {fid: t[0] if shortest[t[0]] == 1 else t[-1] for fid, t in titles.items()}
+
+
+def stage_short_titles(prop_conn: sqlite3.Connection, orig_conn: sqlite3.Connection) -> dict[str, int]:
+    """Stage a short TITLE for tracks whose WORK and PART hold the full names.
+
+    Roon shows WORK and PART, but most other players show only TITLE and cut it off. Tracks are left alone
+    if their TITLE has details that WORK and PART lack, or if the short form would not be unique.
+    """
+    keys = ("TITLE", "WORK", "PART", "SECTION", "COMPOSER", "ALBUM")
+    local: dict[int, dict[str, str]] = defaultdict(dict)
+    for fid, key, value in orig_conn.execute(
+        "SELECT file_id, UPPER(normalized_key), value_text FROM file_tags WHERE is_foreign = 0 ORDER BY tag_order"
+    ):
+        if key in keys and value:
+            local[fid].setdefault(key, value)
+    proposed: dict[int, dict[str, str | None]] = {}
+    for fid, key, value in prop_conn.execute(
+        "SELECT source_file_id, tag_key, CASE WHEN action = 'remove_noise' THEN NULL ELSE proposed_value END "
+        "FROM proposed_file_tags"
+    ):
+        if key in keys:
+            proposed.setdefault(fid, dict(local[fid]))[key] = value
+
+    stats = {"tags_staged": 0, "kept_for_detail": 0, "kept_for_uniqueness": 0}
+    for aid, dir_path in prop_conn.execute("SELECT source_album_id, dir_path FROM proposed_albums").fetchall():
+        files = orig_conn.execute(
+            "SELECT id, rel_path, abs_path, file_size, mtime_ns, audio_format, codec FROM files "
+            "WHERE is_audio = 1 AND dir_path = ? ORDER BY rel_path",
+            (dir_path,),
+        ).fetchall()
+        album = {f[0]: proposed.get(f[0], local[f[0]]) for f in files}
+        tracks = {}
+        for fid, t in album.items():
+            if not _names_a_movement(t):
+                continue
+            title, work, part, section, composer = (t.get(k) for k in ("TITLE", "WORK", "PART", "SECTION", "COMPOSER"))
+            if is_short_title(title, work, part, section) or _title_detail_is_kept(
+                _without_composer_prefix(title, composer), work, part, section, composer
+            ):
+                tracks[fid] = t
+            else:
+                stats["kept_for_detail"] += 1
+        chosen = _choose_short_titles(tracks)
+        title_counts = Counter(chosen.get(fid) or t.get("TITLE") for fid, t in album.items())
+
+        for fid, rel_path, abs_path, file_size, mtime_ns, audio_format, codec in files:
+            new_title = chosen.get(fid)
+            if not new_title:
+                continue
+            if title_counts[new_title] > 1:
+                stats["kept_for_uniqueness"] += 1
+                continue
+            prop_conn.execute(
+                "DELETE FROM proposed_file_tags WHERE source_file_id = ? AND tag_key = 'TITLE'", (fid,)
+            )
+            current = local[fid].get("TITLE")
+            if new_title == current:
+                continue
+            phase, container = classify_file_rollout(audio_format, codec)
+            prop_conn.execute(
+                """
+                INSERT INTO proposed_file_tags (
+                    source_file_id, source_album_id, rel_path, abs_path, file_size, mtime_ns,
+                    audio_format, rollout_phase, target_container, target_field,
+                    tag_key, action, current_value, proposed_value, change_reason,
+                    source_provenance, confidence, requires_review, review_decision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TITLE', ?, ?, ?, ?, 'short_titles', 0.9, 1, 'pending')
+                """,
+                (
+                    fid, aid, rel_path, abs_path, file_size, mtime_ns, audio_format or "", phase, container,
+                    resolve_target_field("TITLE", container), "update" if current else "add", current, new_title,
+                    "Short TITLE for small displays. Approve it together with WORK and PART, which keep the full names",
+                ),
+            )
+            stats["tags_staged"] += 1
+        prop_conn.execute(
+            "UPDATE proposed_albums SET proposed_tag_change_count = "
+            "(SELECT COUNT(*) FROM proposed_file_tags WHERE source_album_id = ?) WHERE source_album_id = ?",
+            (aid, aid),
+        )
+    return stats
+
+
 def _polish_classical_works_in_staging(
     prop_conn: sqlite3.Connection,
     orig_conn: sqlite3.Connection,
@@ -3950,6 +4303,9 @@ def _polish_classical_works_in_staging(
             grouping = _effective_tag(fid, "GROUPING")
             subtitle = _effective_tag(fid, "SUBTITLE")
             orig_date = _effective_tag(fid, "ORIGINALDATE")
+            has_short_title = is_short_title(title, work, part, section)
+            if has_short_title:
+                title = f"{work}: {part}"  # what the rules below expect; shortened again when staged
             orig_album_tag = _effective_tag(fid, "ALBUM")
             orig_artists = list(orig_multival_by_fid.get(fid, {}).get("artist", []))
             orig_rec_date = _effective_tag(fid, "RECORDINGDATE")
@@ -3975,6 +4331,7 @@ def _polish_classical_works_in_staging(
                     "orig_discsub": orig_discsub,
                     "disc_num": disc_num,
                     "orig_title": title,
+                    "has_short_title": has_short_title,
                     "orig_work": work,
                     "orig_section": section,
                     "orig_part": part,
@@ -4867,7 +5224,10 @@ def _polish_classical_works_in_staging(
                             albums_touched.add(aid)
 
                 if rec["title"] != rec["orig_title"]:
-                    if _stage_polish_op(fm, aid, "TITLE", rec["title"], reason_str):
+                    new_title = rec["title"]
+                    if rec["has_short_title"] and w and p:
+                        new_title = short_title(w, p, s, rec["composer"])
+                    if _stage_polish_op(fm, aid, "TITLE", new_title, reason_str):
                         tags_staged += 1
                         files_touched.add(rec["fid"])
                         albums_touched.add(aid)
@@ -4979,6 +5339,7 @@ def build_staging_database(
     out_db_path: Path,
     *,
     polish_classical_works: bool = False,
+    short_titles: bool = False,
     preserve_nicknames: bool = True,
 ) -> None:
     t0 = time.monotonic()
@@ -6373,6 +6734,9 @@ def build_staging_database(
                     or (tr_rec["remote_title"] if tr_rec else None)
                     or (rtr_f["roon_clean_title"] if (rtr_track_aligned and passes_script_guard(rtr_f.get("roon_clean_title"), is_asian)) else None)
                 )
+                has_short_title = is_short_title(f["title"], ex_work, ex_part, ex_section)
+                if has_short_title:
+                    eff_title = f"{ex_work}: {ex_part}"
                 wp = parse_classical_track_work_part(
                     eff_title, prop_album, dp, f_comp or f["composer"], ex_work, ex_section, ex_part
                 )
@@ -6598,7 +6962,7 @@ def build_staging_database(
 
                     # Item #2 (2B-safe): Targeted classical TITLE cleanup ONLY on 3 unambiguous defect buckets
                     raw_cur_title = (f["title"] or "").strip()
-                    if raw_cur_title:
+                    if raw_cur_title and not has_short_title:
                         if wp["title_pattern"] == "inverted_bracket_work" and clean_title and clean_title != raw_cur_title:
                             stage_tag(
                                 f, aid, "TITLE", "update", f["title"], clean_title,
@@ -6619,7 +6983,7 @@ def build_staging_database(
                                 "Item 2 (2B-safe): expand bare movement TITLE using verified Roon WORK/PART",
                                 "roon_verified", 0.95, requires_review=1,
                             )
-                        elif "composer_prefix_in_title" in wp["issues"]:
+                        elif "composer_prefix_in_title" in wp["issues"] and not short_titles:  # short titles start with the composer
                             m_strip = COMPOSER_PREFIX_RE.match(raw_cur_title)
                             if m_strip and is_dead_composer(m_strip.group(1)):
                                 stripped_t = m_strip.group(2).strip()
@@ -6771,6 +7135,13 @@ def build_staging_database(
             f"{p_stats['files_touched']} files ({p_stats['albums_touched']} album dirs).",
             flush=True,
         )
+    if short_titles:
+        short_stats = stage_short_titles(dst, src)
+        print(
+            f"Short titles staged for {short_stats['tags_staged']} tracks. Kept {short_stats['kept_for_detail']} "
+            f"with details that WORK and PART lack, and {short_stats['kept_for_uniqueness']} that would not be unique.",
+            flush=True,
+        )
     dst.commit()
     dst.execute("ANALYZE;")
     dst.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -6792,6 +7163,7 @@ def build_classical_polish_staging_database(
     out_db_path: Path,
     *,
     preserve_nicknames: bool = True,
+    short_titles: bool = False,
 ) -> dict[str, int]:
     """Build a standalone linked `proposed_enrichment.db` containing ONLY Wave 1 & 2 classical work polish ops."""
     t0 = time.monotonic()
@@ -6903,6 +7275,13 @@ def build_classical_polish_staging_database(
         )
 
     p_stats = _polish_classical_works_in_staging(dst, src, preserve_nicknames=preserve_nicknames)
+    if short_titles:
+        short_stats = stage_short_titles(dst, src)
+        print(
+            f"Short titles staged for {short_stats['tags_staged']} tracks. Kept {short_stats['kept_for_detail']} "
+            f"with details that WORK and PART lack, and {short_stats['kept_for_uniqueness']} that would not be unique.",
+            flush=True,
+        )
     # Prune albums with 0 staged changes so review_ui.py focuses strictly on touched classical albums
     dst.execute("DELETE FROM proposed_albums WHERE proposed_tag_change_count = 0")
     dst.commit()
@@ -6948,12 +7327,18 @@ def main() -> None:
         action="store_true",
         help="With --polish-classical-works or --classical-polish-only, do not copy quoted nicknames from TITLE onto WORK/PART.",
     )
+    parser.add_argument(
+        "--short-titles",
+        action="store_true",
+        help="Propose short classical TITLEs for small displays, such as 'Beethoven: Violin Concerto op.61 - II'. WORK and PART keep the full names.",
+    )
     args = parser.parse_args()
     if args.classical_polish_only:
         build_classical_polish_staging_database(
             args.source_db,
             args.out_db,
             preserve_nicknames=not args.no_preserve_nicknames,
+            short_titles=args.short_titles,
         )
     else:
         build_staging_database(
@@ -6962,6 +7347,7 @@ def main() -> None:
             args.out_db,
             polish_classical_works=args.polish_classical_works,
             preserve_nicknames=not args.no_preserve_nicknames,
+            short_titles=args.short_titles,
         )
 
 
