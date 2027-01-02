@@ -14,7 +14,9 @@ MODES:
        - `roonserver` inactive check (refuses to run while RoonServer is active unless
          `--allow-roon-running` is explicitly specified)
        - `file_size` + `mtime_ns` concurrency guard per file
+       - Required `flac` / `ffmpeg` tools present before the first write
        - Pre-write JSON tag snapshots (+ raw pre-strip FLAC backups)
+       - Full copy of each in-place file while it is written, restored if any step fails
        - Bit-identical FLAC audio MD5 + `flac -t --silent` + full tag/cover read-back
        - Bit-exact decoded PCM MD5 for ALAC->FLAC + atomic rename + `.m4a` archival (never `rm`)
        - ID3v2.4 UTF-8 (`encoding=3`) + APIC SHA-256 + DSD audio invariants for DSF
@@ -86,6 +88,7 @@ from audio_io import (
     dedup_preserve,
     dsf_audio_fingerprint,
     parse_image_dimensions,
+    roon_stop_hint,
     sha256_bytes,
     split_multivalue_artists,
     verify_flac_stream,
@@ -176,8 +179,41 @@ def format_tag_values(
     return [s]
 
 
+def running_roon_processes() -> list[str] | None:
+    """Return names of running Roon server processes, or None if they cannot be listed."""
+    try:
+        res = subprocess.run(
+            ["pgrep", "-lx", "RoonServer|RoonAppliance"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    return sorted({line.split(maxsplit=1)[1] for line in res.stdout.splitlines() if " " in line})
+
+
 def check_roonserver_inactive() -> tuple[bool, str]:
-    """Return (is_inactive, status_text) for roonserver systemd service."""
+    """Return (is_inactive, status_text) for a Roon server on this machine.
+
+    Checks the systemd service and running processes, since macOS has no systemd and Linux
+    installs may not use the service. Reports not inactive if neither check is available.
+    """
+    service_status = _roonserver_service_status()
+    if service_status == "active":
+        return False, service_status
+    processes = running_roon_processes()
+    if processes:
+        return False, f"running ({', '.join(processes)})"
+    if processes is None and service_status is None:
+        return False, "unknown (neither systemctl nor pgrep is available)"
+    return True, service_status or "not running"
+
+
+def _roonserver_service_status() -> str | None:
+    """Return the roonserver systemd status, or None without systemctl."""
     try:
         res = subprocess.run(
             ["systemctl", "is-active", "roonserver"],
@@ -185,10 +221,39 @@ def check_roonserver_inactive() -> tuple[bool, str]:
             text=True,
             check=False,
         )
-        status = (res.stdout or res.stderr or "").strip() or f"rc={res.returncode}"
-        return (status != "active"), status
+        return (res.stdout or res.stderr or "").strip() or f"rc={res.returncode}"
     except FileNotFoundError:
-        return True, "systemctl_not_found"
+        return None
+
+
+def missing_audio_tools(plan: list[dict[str, Any]]) -> list[str]:
+    """Return command-line tools that `plan` needs for verification but that are not installed."""
+    needed: set[str] = set()
+    for item in plan:
+        if item["alac_op"]:
+            needed.update(("ffmpeg", "flac"))
+        elif item["audio_format"] == "FLAC":
+            needed.add("flac")
+        elif item["audio_format"] == "MP4":
+            needed.add("ffmpeg")
+    return sorted(tool for tool in needed if shutil.which(tool) is None)
+
+
+def save_in_flight_copy(src_path: Path, backup_root: Path) -> Path:
+    """Copy a file about to be edited in place, so a failed write can be undone."""
+    name = hashlib.sha256(str(src_path).encode("utf-8")).hexdigest()[:24] + src_path.suffix
+    copy_path = backup_root / "in_flight" / name
+    if copy_path.exists():
+        # Left by an interrupted run: it may be the only intact original, so never replace it blindly.
+        old, cur = copy_path.stat(), src_path.stat()
+        if (old.st_size, old.st_mtime_ns) != (cur.st_size, cur.st_mtime_ns):
+            raise RuntimeError(f"An interrupted run left the original of {src_path} at {copy_path}; restore or move it first")
+        return copy_path
+    copy_path.parent.mkdir(parents=True, exist_ok=True)
+    partial_path = copy_path.with_name(copy_path.name + ".partial")
+    shutil.copy2(src_path, partial_path)
+    os.replace(partial_path, copy_path)
+    return copy_path
 
 
 def extract_foreign_apic_by_sha(flac_obj: FLAC) -> dict[str, dict[str, Any]]:
@@ -932,7 +997,9 @@ def run_dry_run_preflight(
     plan = load_approved_work_plan(p, phase=phase, album_ids=album_ids, approved_only=True)
     p.close()
 
-    errors: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = [
+        {"error": f"Required tool not installed: {tool}"} for tool in missing_audio_tools(plan)
+    ]
     phase_counts: dict[str, dict[str, int]] = defaultdict(lambda: {
         "files": 0, "albums": 0, "tags": 0, "multivalue_splits": 0, "art_promos": 0, "foreign_strips": 0, "alac_rewraps": 0
     })
@@ -1144,7 +1211,7 @@ def run_live_apply(
         if not inactive:
             raise SystemExit(
                 f"SAFETY ABORT: roonserver is currently '{rstat}'. "
-                "Stop roonserver (`sudo systemctl stop roonserver`) before live writes!"
+                f"Stop it before live writes: {roon_stop_hint()}."
             )
 
     p = sqlite3.connect(f"file:{prop_db}?mode=ro", uri=True, timeout=30)
@@ -1163,6 +1230,10 @@ def run_live_apply(
 
     plan = load_approved_work_plan(p, phase=phase, album_ids=album_ids, approved_only=True)
     p.close()
+
+    missing_tools = missing_audio_tools(plan)
+    if missing_tools:
+        raise SystemExit(f"SAFETY ABORT: required tools not installed: {', '.join(missing_tools)}. Nothing was written.")
 
     ledger = init_ledger_db(ledger_db)
     already_passed = {
@@ -1201,6 +1272,7 @@ def run_live_apply(
         bjson_path: Path | None = None
         pre_strip_path: Path | None = None
         arch_path: Path | None = None
+        in_flight_path: Path | None = None
 
         try:
             st = src_path.stat()
@@ -1217,6 +1289,10 @@ def run_live_apply(
                 if not pre_strip_path.exists():
                     pre_strip_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src_path, pre_strip_path)
+
+            # ALAC conversion writes a new file, so only in-place edits need a copy
+            if not item["alac_op"]:
+                in_flight_path = save_in_flight_copy(src_path, backup_root)
 
             if item["alac_op"]:
                 arch_path = archive_root / item["rel_path"]
@@ -1272,6 +1348,9 @@ def run_live_apply(
                 ),
             )
             ledger.commit()
+            if in_flight_path:
+                in_flight_path.unlink()
+                in_flight_path = None
 
             summary["passed"] += 1
             summary["applied_tags"] += res.get("applied_tags", 0)
@@ -1285,8 +1364,20 @@ def run_live_apply(
                     flush=True,
                 )
 
-        except Exception as exc:
+        except BaseException as exc:
             err_str = f"{type(exc).__name__}: {exc}"
+            restore_failed = False
+            if in_flight_path:
+                try:
+                    shutil.copy2(in_flight_path, src_path)
+                    in_flight_path.unlink()
+                    err_str += " (original file restored)"
+                except OSError as restore_exc:
+                    restore_failed = True
+                    err_str += f" (RESTORE FAILED: {restore_exc}; original kept at {in_flight_path})"
+            if not isinstance(exc, Exception):
+                print(f"Interrupted at {item['rel_path']}: {err_str}", file=sys.stderr, flush=True)
+                raise
             ledger.execute(
                 """
                 INSERT OR REPLACE INTO file_executions (
@@ -1306,7 +1397,7 @@ def run_live_apply(
             summary["failed"] += 1
             summary["errors"].append({"source_file_id": fid, "rel_path": item["rel_path"], "error": err_str})
             print(f"[{idx}/{len(plan)}] FAIL #{item['source_album_id']} {item['rel_path']} -> {err_str}", file=sys.stderr, flush=True)
-            if summary["failed"] >= max_errors:
+            if restore_failed or summary["failed"] >= max_errors:
                 summary["aborted_early"] = True
                 break
 
@@ -1326,7 +1417,7 @@ def run_rollback(
     if not allow_roon_running:
         inactive, rstat = check_roonserver_inactive()
         if not inactive:
-            raise SystemExit(f"SAFETY ABORT: roonserver is '{rstat}'. Stop roonserver before rollback!")
+            raise SystemExit(f"SAFETY ABORT: roonserver is '{rstat}'. Stop it before rollback: {roon_stop_hint()}.")
 
     ledger = sqlite3.connect(str(ledger_db), timeout=30)
     ledger.row_factory = sqlite3.Row

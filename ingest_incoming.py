@@ -692,7 +692,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
     if not args.execute:
         hint = (
-            " Stop roonserver (`sudo systemctl stop roonserver`) before re-running with `--execute`."
+            f" Stop roonserver ({audio_io.roon_stop_hint()}) before re-running with `--execute`."
             if is_live_library
             else f" Re-run with `--execute` to apply changes to {target_label}."
         )
@@ -725,7 +725,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if is_live_library:
         print(
             f"\nApplied cleanly to live library {target_label}. "
-            "Restart RoonServer (`sudo systemctl start roonserver`) when ready.",
+            f"Restart RoonServer ({audio_io.roon_start_hint()}) when ready.",
             flush=True,
         )
     else:
@@ -1123,9 +1123,9 @@ def cmd_backfill_roon(args: argparse.Namespace) -> Path:
             f"\nNext steps (LIVE library backfill — stop roonserver before `--execute`):\n"
             f"  1) Review:   {py} {BASE_DIR / 'ingest_incoming.py'} review --batch-dir {batch_dir}\n"
             f"  2) Preflight:{py} {BASE_DIR / 'ingest_incoming.py'} apply --batch-dir {batch_dir}\n"
-            f"  3) Apply:    sudo systemctl stop roonserver && "
-            f"{py} {BASE_DIR / 'ingest_incoming.py'} apply --batch-dir {batch_dir} --execute && "
-            f"sudo systemctl start roonserver",
+            f"  3) Stop Roon: {audio_io.roon_stop_hint()}\n"
+            f"  4) Apply:    {py} {BASE_DIR / 'ingest_incoming.py'} apply --batch-dir {batch_dir} --execute\n"
+            f"  5) Restart Roon: {audio_io.roon_start_hint()}",
             flush=True,
         )
     return batch_dir
