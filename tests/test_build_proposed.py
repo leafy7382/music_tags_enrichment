@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -231,6 +232,78 @@ class TestBuildProposedHelpers(unittest.TestCase):
         self.assertEqual(alb_cnt, 6)
         prop.close()
         orig.close()
+
+    def test_short_composer_name(self) -> None:
+        cases = {
+            "Ludwig van Beethoven": "Beethoven",
+            "Johann Sebastian Bach": "Bach",
+            "Bach, Johann Sebastian": "Bach",
+            "J.S. Bach": "Bach",
+            "Carl Philipp Emanuel Bach": "C.P.E. Bach",
+            "Richard Strauss": "R. Strauss",
+            "Johann Strauss II": "J. Strauss II",
+            "Robert Schumann": "Schumann",
+            "Clara Schumann": "C. Schumann",
+            "Ralph Vaughan Williams": "Vaughan Williams",
+            "Johann Sebastian Bach; Ferruccio Busoni": "Bach/Busoni",
+            "Pyotr Ilyich Tchaikovsky, Felix Mendelssohn": "Tchaikovsky/Mendelssohn",
+            "Zhanhao He": "Zhanhao He",
+            "ブラームス": "ブラームス",
+            None: "",
+        }
+        for composer, expected in cases.items():
+            with self.subTest(composer=composer):
+                self.assertEqual(bpe.short_composer_name(composer), expected)
+
+    def test_short_title_examples_in_readme(self) -> None:
+        readme = (Path(bpe.__file__).parent / "README.md").read_text(encoding="utf-8")
+        section = readme.split("### 6. Short Titles for Small Displays\n")[1].split("\n## ")[0]
+        rows = re.findall(r"^\| `(.+?)` \| `(.+?)` \| `(.+?)` \| `(.+?)` \|$", section, re.M)
+        examples = [row for row in rows if row[0] != "COMPOSER"]
+        self.assertGreaterEqual(len(examples), 8)
+        for composer, work, part, expected in examples:
+            with self.subTest(work=work, part=part):
+                self.assertEqual(bpe.short_title(work, part, None, composer), expected)
+
+    def test_short_title_edge_cases(self) -> None:
+        beethoven = "Ludwig van Beethoven"
+        bach = "Johann Sebastian Bach"
+        cases = {
+            "spelling of numbers and keys": [
+                (beethoven, "Piano Sonata No.31 in Ab, op.110", "II. Allegro molto", "Beethoven: Piano Sonata 31 op.110 - II"),
+                (bach, "Keyboard Concerto No 7. in G Minor", "1. Allegro", "Bach: Keyboard Concerto 7 - I"),
+                ("Franz Schubert", "Sonate B-Dur, D 960", "1. Molto moderato", "Schubert: Sonate D 960 - I"),
+                (beethoven, "Sonate no 31 en la bémol majeur, op. 110", "1. Moderato", "Beethoven: Sonate 31 op.110 - I"),
+                ("贝多芬", "D大调小提琴协奏曲 作品61", "2. Larghetto", "贝多芬: 小提琴协奏曲 作品61 - II"),
+                ("ブラームス", "ヴァイオリン・ソナタ 第1番 ト長調 作品78", "1. Vivace", "ブラームス: ヴァイオリン・ソナタ 第1番 作品78 - I"),
+            ],
+            "nickname before the catalog number": [
+                (beethoven, 'Piano Sonata No. 17 in D minor ("Tempest"), Op. 31/2', "2. Adagio", 'Beethoven: Piano Sonata 17 op.31/2 "Tempest" - II'),
+                (beethoven, '"Triple Concert" in C major Op. 56', "I. Allegro", "Beethoven: Triple Concert op.56 - I"),
+            ],
+            "composer repeated in WORK": [
+                (beethoven, "Beethoven Piano Sonata No. 6 in F major, Op. 10 No. 2", "1. Allegro", "Beethoven: Piano Sonata 6 op.10 no.2 - I"),
+                (bach, "J.S. Bach: Partita No. 2 in C minor, BWV 826", "4. Sarabande", "Bach: Partita 2 BWV 826 - 4. Sarabande"),
+            ],
+            "scoring": [
+                (beethoven, "Concerto for Violin and Orchestra in D major, Op. 61", "1. Allegro", "Beethoven: Violin Concerto op.61 - I"),
+                (bach, "Sonata for Violin Solo No. 1 in G minor, BWV 1001", "1. Adagio", "Bach: Solo Violin Sonata 1 BWV 1001 - I"),
+                ("Johannes Brahms", "Concerto for violin, cello & orchestra in A minor, Op. 102", "2. Andante", "Brahms: Concerto for violin, cello & orchestra op.102 - II"),
+                ("Maurice Ravel", "Valses nobles, M. 61 (Version for Piano)", "1. Modéré", "Ravel: Valses nobles M. 61 (Version for Piano) - 1. Modéré"),
+            ],
+            "movements": [
+                (beethoven, "Symphony No. 5 in C minor, Op. 67", "III. Allegro; IV. Finale", "Beethoven: Symphony 5 op.67 - III-IV"),
+                (beethoven, "Symphony No. 5 in C minor, Op. 67", "Allegro con brio", "Beethoven: Symphony 5 op.67 - Allegro con brio"),
+                (beethoven, "Bagatelles, Op. 126", "IV. B Minor. Presto", "Beethoven: Bagatelles op.126 - IV. Presto"),
+                ("Johannes Brahms", "Intermezzi, Op. 117", "1. in E flat major", "Brahms: Intermezzi op.117 - 1. in E flat major"),
+                ("Maurice Ravel", "Miroirs, M. 43 No.", "1. Noctuelles", "Ravel: Miroirs M. 43 - 1. Noctuelles"),
+            ],
+        }
+        for topic, examples in cases.items():
+            for composer, work, part, expected in examples:
+                with self.subTest(topic, work=work, part=part):
+                    self.assertEqual(bpe.short_title(work, part, None, composer), expected)
+                    self.assertTrue(bpe.is_short_title(expected, work, part, None))
 
     def _build_synthetic_staging_run(
         self,
@@ -966,6 +1039,55 @@ class TestClassicalWorkPolish(unittest.TestCase):
         }
         conn.close()
         return out
+
+    def test_short_titles_are_staged_and_survive_later_polish(self) -> None:
+        violin = "Violin Concerto in D major, Op. 61"
+        tracks = [
+            {"title": f"{violin}: I. Allegro ma non troppo", "work": violin, "part": "1. Allegro ma non troppo"},
+            {"title": f"L. v. Beethoven: {violin}: II. Larghetto", "work": violin, "part": "2. Larghetto"},
+            {"title": f"{violin}: III. Rondo (1962 Recording)", "work": violin, "part": "3. Rondo"},
+        ]
+        intermezzi = [
+            {"title": f"{w}: Andante", "work": w, "part": "Andante"}
+            for w in ("Intermezzo No. 1 in E-flat major, Op. 117", "Intermezzo No. 1 in A minor, Op. 118")
+        ]
+        for album in (tracks, intermezzi):
+            for number, track in enumerate(album, 1):
+                track.update(tracknumber=str(number), composer="Ludwig van Beethoven")
+        # Two tracks of one movement need its name as well
+        sonata = {"work": "Sonata, Op. 5", "composer": "Ludwig van Beethoven"}
+        intermezzi += [
+            {**sonata, "title": "Sonata, Op. 5: I. Adagio", "part": "1. Adagio", "tracknumber": "3"},
+            {**sonata, "title": "Sonata, Op. 5: I. Presto", "part": "1. Presto", "tracknumber": "4"},
+            {"title": "Sonata, Op. 6: I. Allegro", "work": "Sonata, Op. 6", "part": "1. Allegro", "tracknumber": "5"},
+        ]
+        expected = {
+            "Violin/01.flac": "Beethoven: Violin Concerto op.61 - I",
+            "Violin/02.flac": "Beethoven: Violin Concerto op.61 - II",
+            "Intermezzi/01.flac": "Beethoven: Intermezzo 1 op.117 - Andante",
+            "Intermezzi/02.flac": "Beethoven: Intermezzo 1 op.118 - Andante",
+            "Intermezzi/03.flac": "Beethoven: Sonata op.5 - 1. Adagio",
+            "Intermezzi/04.flac": "Beethoven: Sonata op.5 - 1. Presto",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            albums = [("Violin", "Violin Concerto", tracks), ("Intermezzi", "Intermezzi", intermezzi)]
+            orig_db, prop_db = self._make_synthetic_dbs(Path(td), albums)
+            bpe.build_classical_polish_staging_database(orig_db, prop_db, short_titles=True)
+            ops = self._read_staged(prop_db)
+            titles = {rel: value for (rel, key), (_, value) in ops.items() if key == "TITLE"}
+            # Track 3 names a recording that WORK and PART lack, so its title is not shortened
+            self.assertNotIn("op.61", titles.pop("Violin/03.flac", ""))
+            # Without COMPOSER, the title cannot start with the composer
+            self.assertNotIn("op.6", titles.pop("Intermezzi/05.flac", ""))
+            self.assertEqual(titles, expected)
+
+            for (rel, key), (_, value) in ops.items():
+                album = {"Violin": tracks, "Intermezzi": intermezzi}[rel.split("/")[0]]
+                album[int(rel[-7:-5]) - 1][key.lower()] = value
+        with tempfile.TemporaryDirectory() as td:
+            orig_db, prop_db = self._make_synthetic_dbs(Path(td), albums)
+            bpe.build_classical_polish_staging_database(orig_db, prop_db)
+            self.assertFalse([k for k in self._read_staged(prop_db) if k[1] == "TITLE"])
 
     def test_wave1_splits_composer_work_leaked_and_truncated_parts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
